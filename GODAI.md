@@ -60,5 +60,5 @@ we can drop our change when upstream lands one.
 
 Per-tree GPU culling of MultiMesh instances (camera and per-cascade volumes)
 runs from the game's own C++ extension on stock 4.8: a dense-forest frame
-went from 8.01 to 5.77 ms GPU, with no view slower. Most frame wins so far came from how the game feeds
-the engine, not the engine itself.
+went from 8.01 to 5.77 ms GPU, with no view slower. Most frame wins so far
+came from how the game feeds the engine, not the engine itself.
