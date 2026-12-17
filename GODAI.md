@@ -11,10 +11,7 @@ we can drop our change when upstream lands one.
 
 ## In progress
 
-- **Cache far shadow cascades** (`sidereal-4.8-shadowcache`). Shadows were 3.7
-  of 8.0 ms in dense forest. Near cascades render every frame (wind sway); far
-  ones only when the sun turns, the camera moves enough, casters stream in or
-  out, or settings change. Thresholds are settings; off unless enabled.
+Nothing right now.
 
 ## Done
 
@@ -24,6 +21,20 @@ we can drop our change when upstream lands one.
   and config folders keep Godot's names (`~/.local/share/godot`, `user://`),
   so settings and game data stay put; GDExtension compatibility and every
   licence notice are unchanged; About says Godai is based on Godot Engine.
+
+- **Cache far shadow cascades.** Setting
+  `rendering/lights_and_shadows/directional_shadow/cascade_cache` (off by
+  default; Forward+ only, a no-op on Mobile and Compatibility). Cascade 0
+  renders every frame; farther cascades reuse their atlas until their
+  texel-snapped fit no longer covers the view (re-rendered the same frame), or
+  their casters, shader parameters that move vertices or cut-outs, LOD inputs,
+  shadow settings or the light change (spread to one cascade a frame, at most
+  2 frames late). Wind sway driven by `TIME` freezes in far cascades, by
+  design. With the game's per-tree culling, dense forest GPU went 5.78 to 4.14
+  ms and shadows 2.30 to 0.68 ms; walking mean 5.56 to 4.39 ms; fast turns
+  cost the same as stock. Small edge speckles remain where 16-bit shadow depth
+  rounds differently from stock's moving depth origin. The game grows its
+  culled caster volumes by the cache margin when the setting is on.
 
 ## Possible
 
