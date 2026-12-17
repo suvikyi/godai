@@ -252,7 +252,11 @@ bool SceneShaderForwardClustered::ShaderData::is_animated() const {
 }
 
 bool SceneShaderForwardClustered::ShaderData::uses_vertex_shader() const {
-	return uses_vertex || uses_position || writes_modelview_or_projection;
+	// Parameters consumed by the shadow pass can move vertices in vertex() or
+	// change fragment coverage (discard / alpha scissor/threshold / alpha hash /
+	// depth-prepass alpha) when rendering the depth-only shadow shader.
+	return uses_vertex || uses_position || writes_modelview_or_projection ||
+			uses_discard || uses_alpha_clip || uses_alpha_antialiasing || (uses_alpha && uses_depth_prepass_alpha);
 }
 
 bool SceneShaderForwardClustered::ShaderData::casts_shadows() const {
