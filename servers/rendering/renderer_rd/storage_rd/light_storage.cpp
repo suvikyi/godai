@@ -2807,6 +2807,7 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 
 	directional_shadow.size = p_size;
 	directional_shadow.use_16_bits = p_16_bits;
+	directional_shadow.layout_generation++;
 
 	if (directional_shadow.depth.is_valid()) {
 		RD::get_singleton()->free_rid(directional_shadow.depth);
@@ -2816,6 +2817,9 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 }
 
 void LightStorage::set_directional_shadow_count(int p_count) {
+	if (directional_shadow.light_count != p_count) {
+		directional_shadow.layout_generation++;
+	}
 	directional_shadow.light_count = p_count;
 	directional_shadow.current_light = 0;
 }
