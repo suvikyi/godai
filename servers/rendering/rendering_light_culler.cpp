@@ -105,6 +105,18 @@ void RenderingLightCuller::prepare_directional_light_cascade(int32_t p_direction
 	_add_light_camera_planes(destination, directional_cull_planes.light_source, { p_receiver_frustum_planes.ptr(), p_receiver_frustum_points });
 }
 
+void RenderingLightCuller::expand_directional_light_cascade_casters(int32_t p_directional_light_id, int32_t p_cascade, real_t p_margin) {
+	if (p_directional_light_id < 0 || p_directional_light_id >= (int32_t)data.directional_cull_planes.size()) {
+		return;
+	}
+	ERR_FAIL_INDEX(p_cascade, 4);
+	DirectionalLightCullData &directional_cull_planes = data.directional_cull_planes[p_directional_light_id];
+	LightCullPlanes &destination = directional_cull_planes.planes[p_cascade];
+	for (int i = 0; i < destination.num_cull_planes; i++) {
+		destination.cull_planes[i].d += p_margin;
+	}
+}
+
 bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_instance) {
 	if (!data.is_active()) {
 		return true;

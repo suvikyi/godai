@@ -508,6 +508,9 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
 					singleton->_instance_queue_update(instance, false, true);
 				} break;
+				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_BUFFER: {
+					singleton->_instance_queue_update(instance, false, false);
+				} break;
 				case Dependency::DEPENDENCY_CHANGED_MESH:
 				case Dependency::DEPENDENCY_CHANGED_PARTICLES:
 				case Dependency::DEPENDENCY_CHANGED_MULTIMESH:
@@ -692,6 +695,35 @@ public:
 	SpinLock visible_notifier_list_lock;
 	SelfList<InstanceVisibilityNotifierData>::List visible_notifier_list;
 
+	struct DirectionalShadowCacheCascade {
+		bool valid = false;
+		Frustum frustum; // Full shadow-box prism used to cull casters when rendered.
+		real_t x_min_cam = 0.0;
+		real_t x_max_cam = 0.0;
+		real_t y_min_cam = 0.0;
+		real_t y_max_cam = 0.0;
+		real_t cull_x_min = 0.0;
+		real_t cull_x_max = 0.0;
+		real_t cull_y_min = 0.0;
+		real_t cull_y_max = 0.0;
+		real_t proj_slop = 0.0;
+		real_t z_low = 0.0;
+		real_t z_high = 0.0;
+		uint64_t content_hash = 0;
+		uint32_t content_count = 0;
+	};
+
+	struct DirectionalShadowCache {
+		bool initialized = false;
+		RID viewport;
+		int shadow_index = -1;
+		uint64_t layout_generation = 0;
+		uint64_t settings_hash = 0;
+		uint64_t frame_id = 0;
+		Transform3D light_transform;
+		DirectionalShadowCacheCascade cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+	};
+
 	struct InstanceLightData : public InstanceBaseData {
 		RID instance;
 		uint64_t last_version;
@@ -707,6 +739,8 @@ public:
 		RSE::LightBakeMode bake_mode;
 		uint32_t max_sdfgi_cascade = 2;
 		uint32_t cull_mask = 0xFFFFFFFF;
+
+		DirectionalShadowCache directional_shadow_cache;
 
 	private:
 		// Instead of a single dirty flag, we maintain a count
@@ -1082,6 +1116,21 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
+	struct DirectionalShadowCacheFrame {
+		bool main_view = false;
+		RID viewport;
+		uint32_t visible_layers = 0xFFFFFFFF;
+		float screen_mesh_lod_threshold = 0.0f;
+		Size2i render_size;
+		uint64_t frame_id = 0;
+	};
+	DirectionalShadowCacheFrame directional_shadow_cache_frame;
+	uint64_t directional_shadow_cache_frame_counter = 0;
+
+	void _invalidate_directional_shadow_cache(InstanceLightData *p_light);
+	uint64_t _directional_shadow_cache_settings_hash(Instance *p_instance, int p_shadow_index, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cache_enabled, int p_cache_first, float p_light_angle_deg, float p_cache_margin_texels) const;
+	uint64_t _directional_shadow_caster_hash(const Scenario *p_scenario, const Frustum &p_frustum, uint32_t p_caster_mask, uint32_t p_visible_layers, uint32_t *r_count) const;
+
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
@@ -1104,6 +1153,7 @@ public:
 				real_t bias_scale;
 				real_t range_begin;
 				Vector2 uv_scale;
+				bool cache_skip = false;
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
