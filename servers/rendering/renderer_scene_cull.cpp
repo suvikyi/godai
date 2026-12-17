@@ -35,6 +35,7 @@
 #include "core/math/geometry_3d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -2301,7 +2302,11 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	float cache_light_angle_deg = MAX(0.0f, float(GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/cascade_cache_light_angle_deg")));
 	float cache_margin_texels = MAX(0.0f, float(GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/cascade_cache_margin_texels")));
 	bool cache_debug = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/cascade_cache_debug");
-	bool cache_can_run = cache_enabled && directional_shadow_cache_frame.main_view;
+	// Only Forward+ preserves per-cascade directional atlas rects across frames. Compatibility (GLES3) clears the
+	// whole directional atlas every frame, reports layout_generation 0 and has no multimesh-buffer dependency
+	// notification; Forward Mobile is not GPU-verified here either. The setting is an explicit stock no-op there.
+	bool cache_renderer_supported = OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+	bool cache_can_run = cache_enabled && cache_renderer_supported && directional_shadow_cache_frame.main_view;
 	DirectionalShadowCache &cache = light->directional_shadow_cache;
 	uint64_t cache_settings_hash = 0;
 	bool cache_light_ok = false;
@@ -2394,7 +2399,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
 
 		bool eligible = cache_can_run && i >= cache_first;
-		const char *cascade_reason = eligible ? (cache_light_ok ? "new" : cache_light_reason) : (cache_enabled ? "not_cached" : "off");
+		const char *cascade_reason = eligible ? (cache_light_ok ? "new" : cache_light_reason) : (cache_enabled ? (cache_renderer_supported ? "not_cached" : "unsupported") : "off");
 		cull.shadows[p_shadow_index].cascades[i].cache_skip = false;
 		if (!eligible) {
 			cache.cascades[i].valid = false;
