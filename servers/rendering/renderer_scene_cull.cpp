@@ -1587,12 +1587,17 @@ void RendererSceneCull::instance_geometry_set_lod_bias(RID p_instance, float p_l
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
 
+	bool changed = instance->lod_bias != p_lod_bias;
 	instance->lod_bias = p_lod_bias;
 
 	if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
 		ERR_FAIL_NULL(geom->geometry_instance);
 		geom->geometry_instance->set_lod_bias(p_lod_bias);
+	}
+	if (changed && instance->scenario && instance->array_index >= 0) {
+		// LOD selection changes which mesh a shadow caster draws.
+		_instance_queue_update(instance, false, false);
 	}
 }
 
@@ -2232,6 +2237,7 @@ uint64_t RendererSceneCull::_directional_shadow_cache_settings_hash(Instance *p_
 		hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(half_extents.y));
 	}
 	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(directional_shadow_cache_frame.screen_mesh_lod_threshold));
+	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(p_cam_projection.get_lod_multiplier()));
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)(uint32_t)directional_shadow_cache_frame.render_size.width);
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)(uint32_t)directional_shadow_cache_frame.render_size.height);
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)directional_shadow_cache_frame.visible_layers);
@@ -2315,6 +2321,39 @@ uint64_t RendererSceneCull::_directional_shadow_caster_hash(const Scenario *p_sc
 					in_range = false;
 				}
 				hash = _cascade_cache_hash_combine(hash, in_range ? 1 : 0);
+			}
+			// Shadow-pass mesh LOD selection (forward_clustered.cpp) depends on the
+			// per-instance lod_bias/model scale, camera distance and chosen LOD index.
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(instance->lod_bias));
+			const InstanceGeometryData *geom_data = static_cast<const InstanceGeometryData *>(instance->base_data);
+			const RenderGeometryInstanceBase *rgi = geom_data != nullptr ? static_cast<const RenderGeometryInstanceBase *>(geom_data->geometry_instance) : nullptr;
+			float lod_bias = rgi != nullptr ? rgi->lod_bias : instance->lod_bias;
+			float lod_model_scale = rgi != nullptr ? rgi->lod_model_scale : 1.0f;
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(lod_bias));
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(lod_model_scale));
+			if (directional_shadow_cache_frame.screen_mesh_lod_threshold > 0.0f) {
+				RID mesh_rid;
+				if (instance->base_type == RSE::INSTANCE_MESH) {
+					mesh_rid = instance->base;
+				} else if (instance->base_type == RSE::INSTANCE_MULTIMESH) {
+					mesh_rid = RSG::mesh_storage->multimesh_get_mesh(instance->base);
+				}
+				if (mesh_rid.is_valid()) {
+					const int surface_count = RSG::mesh_storage->mesh_get_surface_count(mesh_rid);
+					hash = _cascade_cache_hash_combine(hash, (uint64_t)surface_count);
+					const AABB &lod_aabb = instance->transformed_aabb;
+					const Vector3 aabb_min = lod_aabb.position;
+					const Vector3 aabb_max = lod_aabb.position + lod_aabb.size;
+					const Vector3 camera_position = directional_shadow_cache_frame.camera_position;
+					const Vector3 surface_distance = Vector3(0.0f, 0.0f, 0.0f).max(aabb_min - camera_position).max(camera_position - aabb_max);
+					const float lod_distance = surface_distance.length();
+					const float distance_threshold = lod_distance * directional_shadow_cache_frame.lod_distance_multiplier;
+					const float model_scale = lod_model_scale * lod_bias;
+					for (int s = 0; s < surface_count; s++) {
+						const uint32_t lod_index = RSG::mesh_storage->mesh_surface_get_lod_index(mesh_rid, s, model_scale, distance_threshold, directional_shadow_cache_frame.screen_mesh_lod_threshold);
+						hash = _cascade_cache_hash_combine(hash, (uint64_t)lod_index);
+					}
+				}
 			}
 			const AABB &aabb = instance->transformed_aabb;
 			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(aabb.position.x));
@@ -3823,6 +3862,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		directional_shadow_cache_frame.viewport = p_viewport;
 		directional_shadow_cache_frame.visible_layers = p_visible_layers;
 		directional_shadow_cache_frame.camera_position = camera_position;
+		directional_shadow_cache_frame.lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
 		directional_shadow_cache_frame.screen_mesh_lod_threshold = p_screen_mesh_lod_threshold;
 		directional_shadow_cache_frame.render_size = p_render_buffers.is_valid() ? p_render_buffers->get_internal_size() : Size2i();
 	}

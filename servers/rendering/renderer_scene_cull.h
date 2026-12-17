@@ -1130,6 +1130,7 @@ public:
 		uint32_t visible_layers = 0xFFFFFFFF;
 		uint64_t viewport_visibility_mask = 0;
 		Vector3 camera_position;
+		float lod_distance_multiplier = 1.0f;
 		float screen_mesh_lod_threshold = 0.0f;
 		Size2i render_size;
 		uint64_t frame_id = 0;

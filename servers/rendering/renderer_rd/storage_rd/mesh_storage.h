@@ -399,6 +399,21 @@ public:
 	virtual RID mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface) const override;
 
 	virtual int mesh_get_surface_count(RID p_mesh) const override;
+	virtual uint32_t mesh_surface_get_lod_index(RID p_mesh, int p_surface, float p_model_scale, float p_distance_threshold, float p_mesh_lod_threshold) const override {
+		if (p_mesh_lod_threshold <= 0.0f) {
+			return 0;
+		}
+		Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		if (mesh == nullptr || p_surface < 0 || p_surface >= int(mesh->surface_count)) {
+			return 0;
+		}
+		Mesh::Surface *s = mesh->surfaces[p_surface];
+		if (s == nullptr || !mesh_surface_has_lod(s)) {
+			return 0;
+		}
+		uint32_t indices = 0;
+		return mesh_surface_get_lod(s, p_model_scale, p_distance_threshold, p_mesh_lod_threshold, indices);
+	}
 
 	virtual void mesh_set_custom_aabb(RID p_mesh, const AABB &p_aabb) override;
 	virtual AABB mesh_get_custom_aabb(RID p_mesh) const override;
