@@ -11,13 +11,19 @@ we can drop our change when upstream lands one.
 
 ## In progress
 
-- **Branding as Godai** (`sidereal-brand`). Product name, binary name, icons.
-  Data and config folders keep Godot's names, so settings and game data stay
-  put. Reviewed; waiting for the final icon.
 - **Cache far shadow cascades** (`sidereal-4.8-shadowcache`). Shadows were 3.7
   of 8.0 ms in dense forest. Near cascades render every frame (wind sway); far
   ones only when the sun turns, the camera moves enough, casters stream in or
   out, or settings change. Thresholds are settings; off unless enabled.
+
+## Done
+
+- **Branding as Godai.** Product name, `--version`, binary name
+  (`godai.linuxbsd.editor.x86_64`), Linux desktop files, and the lead's cyborg
+  icon in the window, splash, About, project manager and editor icons. Data
+  and config folders keep Godot's names (`~/.local/share/godot`, `user://`),
+  so settings and game data stay put; GDExtension compatibility and every
+  licence notice are unchanged; About says Godai is based on Godot Engine.
 
 ## Possible
 
