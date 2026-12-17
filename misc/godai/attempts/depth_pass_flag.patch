@@ -1,0 +1,71 @@
+diff --git i/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp w/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+index ab3a4a9f4b..d5c017ae29 100644
+--- i/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
++++ w/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ -745,6 +745,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
+ 		actions.renames["OUTPUT_IS_SRGB"] = "SHADER_IS_SRGB";
+ 		actions.renames["CLIP_SPACE_FAR"] = "SHADER_SPACE_FAR";
+ 		actions.renames["IN_SHADOW_PASS"] = "bool(scene_data_block.data.flags & SCENE_DATA_FLAGS_IN_SHADOW_PASS)";
++		actions.renames["IN_DEPTH_PASS"] = "IN_DEPTH_PASS";
+ 		actions.renames["VIEWPORT_SIZE"] = "read_viewport_size";
+ 
+ 		actions.renames["FRAGCOORD"] = "gl_FragCoord";
+diff --git i/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl w/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+index de1cb92e51..39fb6f22b0 100644
+--- i/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
++++ w/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+@@ -17,6 +17,14 @@
+ #define OUTPUT_IS_MULTIVIEW false
+ #endif
+ 
++// Depth-only variants draw the depth pre-pass and every shadow pass. User
++// shaders can use this constant to skip work that does not feed coverage.
++#ifdef MODE_RENDER_DEPTH
++#define IN_DEPTH_PASS true
++#else
++#define IN_DEPTH_PASS false
++#endif
++
+ /* INPUT ATTRIBS */
+ 
+ // Always contains vertex position in XYZ, can contain tangent angle in W.
+@@ -874,6 +882,14 @@ void main() {
+ #define OUTPUT_IS_MULTIVIEW false
+ #endif
+ 
++// Depth-only variants draw the depth pre-pass and every shadow pass. User
++// shaders can use this constant to skip work that does not feed coverage.
++#ifdef MODE_RENDER_DEPTH
++#define IN_DEPTH_PASS true
++#else
++#define IN_DEPTH_PASS false
++#endif
++
+ /* Include half precision types. */
+ #include "../half_inc.glsl"
+ #include "scene_forward_clustered_inc.glsl"
+diff --git i/servers/rendering/shader_preprocessor.cpp w/servers/rendering/shader_preprocessor.cpp
+index dea79507d4..2238bb9ca7 100644
+--- i/servers/rendering/shader_preprocessor.cpp
++++ w/servers/rendering/shader_preprocessor.cpp
+@@ -1349,6 +1349,8 @@ void ShaderPreprocessor::_prepare_state(ShaderPreprocessor::State &rp_state, con
+ 
+ 		if (rendering_method == "forward_plus") {
+ 			insert_builtin_define("CURRENT_RENDERER", _MKSTR(2), rp_state);
++			// The Forward+ renderer compiles depth-only shader variants with the IN_DEPTH_PASS built-in.
++			insert_builtin_define("GODOT_HAS_IN_DEPTH_PASS", _MKSTR(1), rp_state);
+ 		} else if (rendering_method == "mobile") {
+ 			insert_builtin_define("CURRENT_RENDERER", _MKSTR(1), rp_state);
+ 		} else { // gl_compatibility
+diff --git i/servers/rendering/shader_types.cpp w/servers/rendering/shader_types.cpp
+index 8302569376..42045ae837 100644
+--- i/servers/rendering/shader_types.cpp
++++ w/servers/rendering/shader_types.cpp
+@@ -81,6 +81,7 @@ ShaderTypes::ShaderTypes() {
+ 	shader_modes[RSE::SHADER_SPATIAL].functions["global"].built_ins["TIME"] = constt(ShaderLanguage::TYPE_FLOAT);
+ 	shader_modes[RSE::SHADER_SPATIAL].functions["global"].built_ins["EXPOSURE"] = constt(ShaderLanguage::TYPE_FLOAT);
+ 	shader_modes[RSE::SHADER_SPATIAL].functions["global"].built_ins["IN_SHADOW_PASS"] = constt(ShaderLanguage::TYPE_BOOL);
++	shader_modes[RSE::SHADER_SPATIAL].functions["global"].built_ins["IN_DEPTH_PASS"] = constt(ShaderLanguage::TYPE_BOOL);
+ 	shader_modes[RSE::SHADER_SPATIAL].functions["constants"].built_ins["PI"] = constvt(ShaderLanguage::TYPE_FLOAT, { pi_scalar });
+ 	shader_modes[RSE::SHADER_SPATIAL].functions["constants"].built_ins["TAU"] = constvt(ShaderLanguage::TYPE_FLOAT, { tau_scalar });
+ 	shader_modes[RSE::SHADER_SPATIAL].functions["constants"].built_ins["E"] = constvt(ShaderLanguage::TYPE_FLOAT, { e_scalar });

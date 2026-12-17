@@ -14,10 +14,6 @@ we can drop our change when upstream lands one.
 - **Branding as Godai** (`sidereal-brand`). Product name, binary name, icons.
   Data and config folders keep Godot's names, so settings and game data stay
   put. Reviewed; waiting for the final icon.
-- **Instance batching for MultiMesh** (`sidereal-4.8-batch`). Backport
-  upstream's instance batching (master, #125808) and extend it to merge
-  MultiMeshes that share a mesh and material. Forests draw 1,100-1,400 visible
-  and 800-1,250 shadow draws a frame.
 - **Cache far shadow cascades** (`sidereal-4.8-shadowcache`). Shadows were 3.7
   of 8.0 ms in dense forest. Near cascades render every frame (wind sway); far
   ones only when the sun turns, the camera moves enough, casters stream in or
@@ -43,8 +39,19 @@ we can drop our change when upstream lands one.
 - **Depth/shadow-pass flag for custom shaders** (an `IN_DEPTH_PASS` built-in),
   so cut-out foliage could skip work in the depth prepass and shadow passes.
   No measurable gain: Godot's depth variants already strip colour work, and
-  shadow cost here is fill and overdraw, not shader math. Patch kept outside
-  the repo. Upstream proposals #4443, #15797.
+  shadow cost here is fill and overdraw, not shader math. Patch:
+  `misc/godai/attempts/depth_pass_flag.patch`. Upstream proposals #4443,
+  #15797.
+- **Instance batching for MultiMesh.** Backported upstream's instance batching
+  (master, #125808; no measurable change alone, so not kept: upstream will ship
+  it) and extended it to merge MultiMeshes that share a mesh and material.
+  Draws fell 1,974 to 1,083 and 2,646 to 1,230 in two forest views, but GPU
+  time rose 0.31 and 0.44 ms on an RX 7600 (RADV); CPU saved only 0.06-0.12
+  ms, as draw submission was never the bottleneck. The cost came mostly from a
+  per-vertex lookup of each instance's source; a power-of-two slot pool
+  (source and index by shift and mask, no lookup buffer) might recover it, but
+  would at best break even here. Moot for trees once they draw through the
+  game's indirect GPU culling. Patch: `misc/godai/attempts/multimesh_batching.patch`.
 - **Faster impostor picture capture** (async viewport readback, GPU texture
   compression). Not needed: the game caches pictures on disk and will ship
   them baked.
@@ -52,6 +59,6 @@ we can drop our change when upstream lands one.
 ## Not engine work
 
 Per-tree GPU culling of MultiMesh instances (camera and per-cascade volumes)
-runs from the game's own C++ extension on stock 4.8 and cut a dense-forest
-frame from 8.07 to 5.55 ms. Most frame wins so far came from how the game feeds
+runs from the game's own C++ extension on stock 4.8: a dense-forest frame
+went from 8.01 to 5.77 ms GPU, with no view slower. Most frame wins so far came from how the game feeds
 the engine, not the engine itself.

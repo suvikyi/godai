@@ -1,0 +1,1189 @@
+diff --git i/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp w/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+index df87fcbd5d..be574cc26d 100644
+--- i/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
++++ w/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ -31,6 +31,7 @@
+ #include "render_forward_clustered.h"
+ 
+ #include "core/config/project_settings.h"
++#include "core/os/os.h"
+ #include "servers/rendering/renderer_rd/environment/fog.h"
+ #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+ #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+@@ -320,12 +321,16 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, render_base_uniform_set, SCENE_UNIFORM_SET);
+ 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, p_params->render_pass_uniform_set, RENDER_PASS_UNIFORM_SET);
+ 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, scene_shader.default_vec4_xform_uniform_set, TRANSFORMS_UNIFORM_SET);
++	if (batch_dummy_lookup_set.is_valid()) {
++		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, batch_dummy_lookup_set, BATCH_LOOKUP_UNIFORM_SET);
++	}
+ 
+ 	RID prev_material_uniform_set;
+ 
+ 	RID prev_vertex_array_rd;
+ 	RID prev_index_array_rd;
+ 	RID prev_xforms_uniform_set;
++	RID prev_batch_lookup_uniform_set = batch_dummy_lookup_set;
+ 
+ 	SceneShaderForwardClustered::ShaderData *shader = nullptr;
+ 	SceneShaderForwardClustered::ShaderData *prev_shader = nullptr;
+@@ -361,6 +366,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 		}
+ 
+ 		push_constant.base_index = i + p_params->element_offset;
++		push_constant.batch_source_base = element_info.batch_source_base;
++		const bool batched_multimesh = element_info.batch_source_base != 0;
+ 
+ 		RID material_uniform_set;
+ 		void *mesh_surface;
+@@ -425,6 +432,17 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 		pipeline_key.primitive_type = surf->primitive;
+ 
+ 		RID xforms_uniform_set = surf->owner->transforms_uniform_set;
++		uint32_t batch_pool_index = 0;
++		if (batched_multimesh) {
++			const uint32_t base_flags = surf->owner->base_flags;
++			uint32_t stride_units = (base_flags & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D) ? 2u : 3u;
++			stride_units += (base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR) ? 1u : 0u;
++			stride_units += (base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA) ? 1u : 0u;
++			batch_pool_index = stride_units - 2u;
++			if (batch_pool_index < 4 && batch_pool_transform_sets[batch_pool_index].is_valid()) {
++				xforms_uniform_set = batch_pool_transform_sets[batch_pool_index];
++			}
++		}
+ 
+ 		SceneShaderForwardClustered::ShaderSpecialization pipeline_specialization = p_params->base_specialization;
+ 		pipeline_specialization.multimesh = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH);
+@@ -432,6 +450,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 		pipeline_specialization.multimesh_has_color = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR);
+ 		pipeline_specialization.multimesh_has_custom_data = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
+ 		pipeline_specialization.material_feedback = p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid();
++		pipeline_specialization.multimesh_batched = batched_multimesh;
+ 
+ 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
+ 			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
+@@ -575,6 +594,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 				prev_xforms_uniform_set = xforms_uniform_set;
+ 			}
+ 
++			if (batched_multimesh && batch_pool_index < 4 && batch_pool_lookup_sets[batch_pool_index].is_valid() && prev_batch_lookup_uniform_set != batch_pool_lookup_sets[batch_pool_index]) {
++				RD::get_singleton()->draw_list_bind_uniform_set(draw_list, batch_pool_lookup_sets[batch_pool_index], BATCH_LOOKUP_UNIFORM_SET);
++				prev_batch_lookup_uniform_set = batch_pool_lookup_sets[batch_pool_index];
++			}
++
+ 			if (material_uniform_set != prev_material_uniform_set) {
+ 				// Update uniform set.
+ 				if (material_uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(material_uniform_set)) { // Material may not have a uniform set.
+@@ -584,7 +608,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 				prev_material_uniform_set = material_uniform_set;
+ 			}
+ 
+-			if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
++			if (batched_multimesh) {
++				push_constant.multimesh_motion_vectors_current_offset = 0;
++				push_constant.multimesh_motion_vectors_previous_offset = 0;
++			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
+ 				particles_storage->particles_get_instance_buffer_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
+ 			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
+ 				mesh_storage->_multimesh_get_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
+@@ -612,7 +639,15 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
+ 
+ 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
+ 
+-			if (emulate_point_size) {
++			if (batched_multimesh) {
++				int batch_variant = (shadow_pass || p_pass_mode == PASS_MODE_DEPTH) ? 1 : 0;
++				RID batch_buffer = _get_batch_command_buffer(p_params->render_list, batch_variant);
++				if (batch_buffer.is_valid()) {
++					uint32_t batch_offset = batch_variant ? element_info.batch_indirect_offset_shadow : element_info.batch_indirect_offset;
++					uint32_t batch_stride = index_array_rd.is_valid() ? 5 * sizeof(uint32_t) : 4 * sizeof(uint32_t);
++					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), batch_buffer, batch_offset, element_info.repeat, batch_stride);
++				}
++			} else if (emulate_point_size) {
+ 				if (indirect) {
+ 					WARN_PRINT("Indirect draws are not supported when emulating point size.");
+ 				}
+@@ -798,12 +833,16 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
+ 	return uniform_buffer_index;
+ }
+ 
+-void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append) {
++void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, uint32_t p_req_source_slots, bool p_append) {
+ 	if (p_req_element_count > 0) {
+-		if (instance_buffer[p_render_list].get_size(0u) < p_req_element_count * sizeof(SceneState::InstanceData)) {
++		uint32_t elem_cap = Math::nearest_power_of_2_templated(MAX(uint64_t(INSTANCE_DATA_BUFFER_MIN_SIZE), uint64_t(p_req_element_count)));
++		uint32_t source_cap = Math::nearest_power_of_2_templated(MAX(uint64_t(1), MAX(uint64_t(p_req_source_slots), uint64_t(p_req_element_count))));
++		uint64_t needed_bytes = (uint64_t(elem_cap) + uint64_t(source_cap)) * sizeof(InstanceData);
++		if (instance_element_capacity[p_render_list] < elem_cap || instance_source_capacity[p_render_list] < source_cap || instance_buffer[p_render_list].get_size(0u) < needed_bytes) {
+ 			instance_buffer[p_render_list].uninit();
+-			uint32_t new_size = Math::nearest_power_of_2_templated(MAX(uint64_t(INSTANCE_DATA_BUFFER_MIN_SIZE), p_req_element_count));
+-			instance_buffer[p_render_list].set_storage_size(0u, new_size * sizeof(SceneState::InstanceData));
++			instance_element_capacity[p_render_list] = elem_cap;
++			instance_source_capacity[p_render_list] = source_cap;
++			instance_buffer[p_render_list].set_storage_size(0u, needed_bytes);
+ 			curr_gpu_ptr[p_render_list] = nullptr;
+ 		}
+ 
+@@ -814,16 +853,157 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
+ 	}
+ }
+ 
++void RenderForwardClustered::_begin_batch_command_pass(RenderListType p_render_list) {
++	uint64_t frame = RSG::rasterizer->get_frame_number();
++	if (batch_command_pass_frame[p_render_list] != frame) {
++		batch_command_pass_frame[p_render_list] = frame;
++		batch_command_pass[p_render_list] = 0;
++	} else {
++		batch_command_pass[p_render_list]++;
++	}
++	uint32_t pass = batch_command_pass[p_render_list];
++	for (int variant = 0; variant < 2; variant++) {
++		LocalVector<BatchCommandSlot *> &slots = batch_command_slots[p_render_list][variant];
++		while (slots.size() <= pass) {
++			slots.push_back(memnew(BatchCommandSlot));
++		}
++		BatchCommandSlot *slot = slots[pass];
++		slot->staging.clear();
++		slot->uploaded = 0;
++	}
++}
++
++void RenderForwardClustered::_reset_active_batch_commands(RenderListType p_render_list) {
++	uint32_t pass = batch_command_pass[p_render_list];
++	for (int variant = 0; variant < 2; variant++) {
++		LocalVector<BatchCommandSlot *> &slots = batch_command_slots[p_render_list][variant];
++		if (pass >= slots.size()) {
++			continue;
++		}
++		BatchCommandSlot *slot = slots[pass];
++		if (slot->buffer.is_valid()) {
++			RD::get_singleton()->free_rid(slot->buffer);
++		}
++		slot->buffer = RID();
++		slot->capacity = 0;
++		slot->uploaded = 0;
++		slot->staging.clear();
++	}
++}
++
++uint32_t RenderForwardClustered::_append_batch_commands(RenderListType p_render_list, int p_variant, const uint32_t *p_commands, uint32_t p_command_bytes) {
++	uint32_t pass = batch_command_pass[p_render_list];
++	LocalVector<BatchCommandSlot *> &slots = batch_command_slots[p_render_list][p_variant];
++	while (slots.size() <= pass) {
++		slots.push_back(memnew(BatchCommandSlot));
++	}
++	BatchCommandSlot *slot = slots[pass];
++	uint32_t offset = slot->staging.size();
++	uint32_t new_size = offset + p_command_bytes;
++	slot->staging.resize(new_size);
++	memcpy(slot->staging.ptr() + offset, p_commands, p_command_bytes);
++	if (new_size > slot->capacity) {
++		uint32_t new_capacity = Math::nearest_power_of_2_templated(MAX(uint64_t(4096), uint64_t(new_size)));
++		if (slot->buffer.is_valid()) {
++			RD::get_singleton()->free_rid(slot->buffer);
++		}
++		slot->buffer = RD::get_singleton()->storage_buffer_create(new_capacity, Span<uint8_t>(), RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
++		slot->capacity = new_capacity;
++		slot->uploaded = 0;
++	}
++	if (slot->uploaded < new_size) {
++		RD::get_singleton()->buffer_update(slot->buffer, slot->uploaded, new_size - slot->uploaded, slot->staging.ptr() + slot->uploaded);
++		slot->uploaded = new_size;
++	}
++	return offset;
++}
++
++RID RenderForwardClustered::_get_batch_command_buffer(RenderListType p_render_list, int p_variant) {
++	uint32_t pass = batch_command_pass[p_render_list];
++	if (pass >= batch_command_slots[p_render_list][p_variant].size()) {
++		return RID();
++	}
++	return batch_command_slots[p_render_list][p_variant][pass]->buffer;
++}
++
++void RenderForwardClustered::_update_batch_pool_uniform_sets() {
++	if (scene_shader.default_shader_rd.is_null()) {
++		return;
++	}
++	if (batch_dummy_lookup_set.is_null()) {
++		batch_dummy_lookup_buffer = RD::get_singleton()->storage_buffer_create(64);
++		Vector<RD::Uniform> uniforms;
++		RD::Uniform u;
++		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++		u.binding = 0;
++		u.append_id(batch_dummy_lookup_buffer);
++		uniforms.push_back(u);
++		batch_dummy_lookup_set = RD::get_singleton()->uniform_set_create(uniforms, scene_shader.default_shader_rd, BATCH_LOOKUP_UNIFORM_SET);
++	}
++	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
++	if (mesh_storage == nullptr) {
++		return;
++	}
++	for (uint32_t i = 0; i < 4; i++) {
++		RID pool_buffer = mesh_storage->multimesh_batch_get_pool_buffer(i);
++		RID pool_lookup = mesh_storage->multimesh_batch_get_pool_lookup(i);
++		if (!pool_buffer.is_valid() || !pool_lookup.is_valid()) {
++			continue;
++		}
++		uint32_t version = mesh_storage->multimesh_batch_get_pool_version(i);
++		if (batch_pool_set_versions[i] == version && batch_pool_transform_sets[i].is_valid() && batch_pool_lookup_sets[i].is_valid()) {
++			continue;
++		}
++		if (batch_pool_transform_sets[i].is_valid()) {
++			if (RD::get_singleton()->uniform_set_is_valid(batch_pool_transform_sets[i])) {
++				RD::get_singleton()->free_rid(batch_pool_transform_sets[i]);
++			}
++		}
++		if (batch_pool_lookup_sets[i].is_valid()) {
++			if (RD::get_singleton()->uniform_set_is_valid(batch_pool_lookup_sets[i])) {
++				RD::get_singleton()->free_rid(batch_pool_lookup_sets[i]);
++			}
++		}
++		{
++			Vector<RD::Uniform> uniforms;
++			RD::Uniform u;
++			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++			u.binding = 0;
++			u.append_id(pool_buffer);
++			uniforms.push_back(u);
++			batch_pool_transform_sets[i] = RD::get_singleton()->uniform_set_create(uniforms, scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET);
++		}
++		{
++			Vector<RD::Uniform> uniforms;
++			RD::Uniform u;
++			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
++			u.binding = 0;
++			u.append_id(pool_lookup);
++			uniforms.push_back(u);
++			batch_pool_lookup_sets[i] = RD::get_singleton()->uniform_set_create(uniforms, scene_shader.default_shader_rd, BATCH_LOOKUP_UNIFORM_SET);
++		}
++		batch_pool_set_versions[i] = version;
++	}
++}
++
+ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
++	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+ 	RenderList *rl = &render_list[p_render_list];
+ 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
++	bool partial_fill = p_offset != 0u;
+ 
+ 	rl->element_info.resize(p_offset + element_total);
+ 
++	_update_batch_pool_uniform_sets();
++	uint32_t batch_slot_count = mesh_storage->multimesh_batch_get_slot_count();
++
+ 	// If p_offset == 0, grow_instance_buffer resets and increment the buffer.
+ 	// If this behavior ever changes, _render_shadow_begin may need to change.
+-	scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
++	scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, batch_slot_count, p_offset != 0u);
+ 	if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
++		if (partial_fill) {
++			_reset_active_batch_commands(p_render_list);
++		}
+ 		// The old buffer was replaced for another larger one. We must start copying from scratch.
+ 		element_total += p_offset;
+ 		p_offset = 0u;
+@@ -834,11 +1014,114 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+ 		p_render_info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += element_total;
+ 	}
+ 
+-	uint32_t repeats = 0;
++	uint32_t source_record_base = scene_state.instance_element_capacity[p_render_list];
++	bool allow_batch = (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_SECONDARY);
++	if (p_render_list == RENDER_LIST_OPAQUE && OS::get_singleton()->get_environment("BATCH_OPAQUE") == "0") {
++		allow_batch = false;
++	}
++	if (p_render_list == RENDER_LIST_SECONDARY && OS::get_singleton()->get_environment("BATCH_SHADOW") == "0") {
++		allow_batch = false;
++	}
++	const uint32_t multimesh_flag_mask = INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA;
++
+ 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
+ 	GeometryInstanceSurfaceDataCache::SortKey prev_sort_key = {};
++	uint32_t group_kind = 0; // 0 = none, 1 = plain repeat, 2 = MultiMesh batch.
++	uint32_t group_start = 0;
++	uint32_t group_count = 0;
++	LocalVector<uint32_t> group_bases;
++	LocalVector<uint32_t> group_counts;
++
++	auto finalize_group = [&](uint32_t p_next) {
++		if (group_kind == 0 || group_count == 0) {
++			group_kind = 0;
++			group_count = 0;
++			return;
++		}
++		uint32_t last = p_next - 1;
++		if (group_kind == 1) {
++			for (uint32_t j = 1; j <= group_count; j++) {
++				RenderElementInfo &ei = rl->element_info[last - (j - 1)];
++				ei.repeat = j;
++				ei.batch_source_base = 0;
++				ei.batch_indirect_offset = 0;
++				ei.batch_indirect_offset_shadow = 0;
++			}
++		} else {
++			if (group_count >= 2) {
++				GeometryInstanceSurfaceDataCache *first = rl->elements[group_start];
++				uint32_t lod_index = first->sort.lod_index;
++				void *surf0 = first->surface;
++				void *surf1 = first->surface_shadow ? first->surface_shadow : first->surface;
++				bool indexed0 = mesh_storage->mesh_surface_get_index_array(surf0, lod_index).is_valid();
++				bool indexed1 = mesh_storage->mesh_surface_get_index_array(surf1, lod_index).is_valid();
++				uint32_t count0 = mesh_storage->mesh_surface_get_draw_count(surf0, lod_index);
++				uint32_t count1 = mesh_storage->mesh_surface_get_draw_count(surf1, lod_index);
++				uint32_t stride0 = indexed0 ? 5 : 4;
++				uint32_t stride1 = indexed1 ? 5 : 4;
++				LocalVector<uint32_t> cmds0;
++				LocalVector<uint32_t> cmds1;
++				cmds0.resize(stride0 * group_count);
++				cmds1.resize(stride1 * group_count);
++				for (uint32_t k = 0; k < group_count; k++) {
++					uint32_t *c0 = cmds0.ptr() + k * stride0;
++					if (indexed0) {
++						c0[0] = count0;
++						c0[1] = group_counts[k];
++						c0[2] = 0;
++						c0[3] = 0;
++						c0[4] = group_bases[k];
++					} else {
++						c0[0] = count0;
++						c0[1] = group_counts[k];
++						c0[2] = 0;
++						c0[3] = group_bases[k];
++					}
++					uint32_t *c1 = cmds1.ptr() + k * stride1;
++					if (indexed1) {
++						c1[0] = count1;
++						c1[1] = group_counts[k];
++						c1[2] = 0;
++						c1[3] = 0;
++						c1[4] = group_bases[k];
++					} else {
++						c1[0] = count1;
++						c1[1] = group_counts[k];
++						c1[2] = 0;
++						c1[3] = group_bases[k];
++					}
++				}
++				uint32_t off0 = _append_batch_commands(p_render_list, 0, cmds0.ptr(), cmds0.size() * sizeof(uint32_t));
++				uint32_t off1 = _append_batch_commands(p_render_list, 1, cmds1.ptr(), cmds1.size() * sizeof(uint32_t));
++				for (uint32_t k = 0; k < group_count; k++) {
++					RenderElementInfo &ei = rl->element_info[group_start + k];
++					ei.repeat = 1;
++					ei.batch_source_base = 0;
++					ei.batch_indirect_offset = 0;
++					ei.batch_indirect_offset_shadow = 0;
++				}
++				RenderElementInfo &rep = rl->element_info[group_start];
++				rep.repeat = group_count;
++				rep.batch_source_base = source_record_base;
++				rep.batch_indirect_offset = off0;
++				rep.batch_indirect_offset_shadow = off1;
++			} else {
++				RenderElementInfo &ei = rl->element_info[group_start];
++				ei.repeat = 1;
++				ei.batch_source_base = 0;
++				ei.batch_indirect_offset = 0;
++				ei.batch_indirect_offset_shadow = 0;
++			}
++		}
++		group_kind = 0;
++		group_count = 0;
++		group_bases.clear();
++		group_counts.clear();
++	};
++
+ 	for (uint32_t i = 0; i < element_total; i++) {
+-		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
++		uint32_t idx = i + p_offset;
++		GeometryInstanceSurfaceDataCache *surface = rl->elements[idx];
+ 		GeometryInstanceForwardClustered *inst = surface->owner;
+ 
+ 		SceneState::InstanceData instance_data;
+@@ -892,47 +1175,90 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
+ 		instance_data.material_feedback_index = material_feedback_index;
+ 		instance_data.set_uv_scale(uv_scale);
+ 
+-		scene_state.curr_gpu_ptr[p_render_list][i + p_offset] = instance_data;
++		scene_state.curr_gpu_ptr[p_render_list][idx] = instance_data;
+ 
+-		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
++		const bool cant_repeat_plain = (instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH) || inst->mesh_instance.is_valid();
++
++		bool batch_candidate = false;
++		uint32_t b_slot = 0;
++		uint32_t b_pool = 0;
++		uint32_t b_base = 0;
++		if (allow_batch && (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) && !(inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES) && !(inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT) && inst->instance_count > 0 && !inst->data->material_overlay.is_valid() && !surface->shader->uses_point_size && !surface->shader_shadow->uses_point_size) {
++			int *refs = multimesh_geometry_refs.getptr(inst->data->base);
++			if (refs != nullptr && *refs == 1) {
++				batch_candidate = mesh_storage->multimesh_batch_prepare(inst->data->base, b_slot, b_pool, b_base);
++			}
++		}
++		if (batch_candidate) {
++			(void)b_pool;
++			scene_state.curr_gpu_ptr[p_render_list][source_record_base + b_slot] = instance_data;
++		}
+ 
+-		// Strip out values that do not matter for equivalency.
+ 		GeometryInstanceSurfaceDataCache::SortKey sort_key = surface->sort;
+ 		sort_key.depth_layer = 0;
+ 		sort_key.priority = 0;
+ 
+-		if (prev_surface != nullptr && !cant_repeat && prev_sort_key.sort_key1 == sort_key.sort_key1 && prev_sort_key.sort_key2 == sort_key.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && repeats < RenderElementInfo::MAX_REPEATS) {
+-			//this element is the same as the previous one, count repeats to draw it using instancing
+-			repeats++;
+-		} else {
+-			if (repeats > 0) {
+-				for (uint32_t j = 1; j <= repeats; j++) {
+-					rl->element_info[p_offset + i - j].repeat = j;
+-				}
++		bool joins = false;
++		if (group_kind == 1) {
++			if (prev_surface != nullptr && !cant_repeat_plain && !batch_candidate && prev_sort_key.sort_key1 == sort_key.sort_key1 && prev_sort_key.sort_key2 == sort_key.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && group_count < RenderElementInfo::MAX_REPEATS) {
++				joins = true;
+ 			}
+-			repeats = 1;
++		} else if (group_kind == 2) {
++			if (prev_surface != nullptr && batch_candidate && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && prev_surface->owner->mirror == inst->mirror && prev_surface->flags == surface->flags && prev_surface->primitive == surface->primitive && prev_surface->color_pass_inclusion_mask == surface->color_pass_inclusion_mask && prev_surface->surface == surface->surface && prev_surface->surface_shadow == surface->surface_shadow && prev_surface->shader == surface->shader && prev_surface->shader_shadow == surface->shader_shadow && prev_surface->material == surface->material && prev_surface->material_uniform_set_shadow == surface->material_uniform_set_shadow && (prev_surface->owner->base_flags & multimesh_flag_mask) == (inst->base_flags & multimesh_flag_mask)) {
++				joins = true;
++			}
++		}
++
++		if (group_kind != 0 && !joins) {
++			finalize_group(idx);
++		}
++
++		RenderElementInfo &element_info = rl->element_info[idx];
++		element_info.batch_source_base = 0;
++		element_info.batch_indirect_offset = 0;
++		element_info.batch_indirect_offset_shadow = 0;
++
++		if (group_kind == 0) {
+ 			if (p_render_info) {
+ 				p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+ 			}
++			if (batch_candidate) {
++				group_kind = 2;
++				group_start = idx;
++				group_count = 1;
++				group_bases.clear();
++				group_counts.clear();
++				group_bases.push_back(b_base);
++				group_counts.push_back(inst->instance_count);
++				prev_surface = surface;
++				prev_sort_key = sort_key;
++			} else if (!cant_repeat_plain) {
++				group_kind = 1;
++				group_start = idx;
++				group_count = 1;
++				prev_surface = surface;
++				prev_sort_key = sort_key;
++			} else {
++				element_info.repeat = 1;
++				prev_surface = nullptr;
++				prev_sort_key = sort_key;
++			}
++		} else {
++			group_count++;
++			if (group_kind == 2) {
++				group_bases.push_back(b_base);
++				group_counts.push_back(inst->instance_count);
++			}
++			prev_surface = surface;
++			prev_sort_key = sort_key;
+ 		}
+ 
+-		RenderElementInfo &element_info = rl->element_info[p_offset + i];
+-
+ 		// Manually bit shift and OR the "uses_lightmap_specular" value to avoid redundant memory stores generated by the compiler.
+ 		element_info.value = uint32_t((surface->sort.sort_key1 >> 4) & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12);
+-
+-		if (cant_repeat) {
+-			prev_surface = nullptr;
+-		} else {
+-			prev_surface = surface;
+-		}
+-		prev_sort_key = sort_key;
+ 	}
+ 
+-	if (repeats > 0) {
+-		for (uint32_t j = 1; j <= repeats; j++) {
+-			rl->element_info[p_offset + element_total - j].repeat = j;
+-		}
++	if (group_kind != 0) {
++		finalize_group(p_offset + element_total);
+ 	}
+ 
+ 	if (p_update_buffer && element_total > 0u) {
+@@ -973,6 +1299,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
+ 			render_list[RENDER_LIST_MOTION].clear();
+ 			render_list[RENDER_LIST_ALPHA].clear();
+ 		}
++		_begin_batch_command_pass(p_render_list);
+ 	}
+ 
+ 	//fill list
+@@ -2228,7 +2555,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index);
+ 
+ 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
+-		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
++		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe, RENDER_LIST_OPAQUE);
+ 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
+ 
+ 		RD::get_singleton()->draw_command_end_label();
+@@ -2319,7 +2646,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 
+ 			uint32_t opaque_color_pass_flags = using_motion_pass ? (color_pass_flags & ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS)) : color_pass_flags;
+ 			RID opaque_framebuffer = using_motion_pass ? rb_data->get_color_pass_fb(opaque_color_pass_flags) : color_framebuffer;
+-			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
++			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe, RENDER_LIST_OPAQUE);
+ 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0u, p_render_data->render_region);
+ 		}
+ 
+@@ -2345,7 +2672,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 
+ 			rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_MOTION, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
+ 
+-			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
++			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe, RENDER_LIST_MOTION);
+ 			_render_list_with_draw_list(&render_list_params, color_framebuffer);
+ 
+ 			RD::get_singleton()->draw_command_end_label();
+@@ -2521,7 +2848,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
+ 		transparent_color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS);
+ 
+ 		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
+-		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
++		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe, RENDER_LIST_ALPHA);
+ 		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
+ 	}
+ 
+@@ -2908,6 +3235,7 @@ void RenderForwardClustered::_render_shadow_begin() {
+ 	_update_render_base_uniform_set();
+ 
+ 	render_list[RENDER_LIST_SECONDARY].clear();
++	_begin_batch_command_pass(RENDER_LIST_SECONDARY);
+ 	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
+ 	// because _fill_instance_data will do that if it detects p_offset == 0u.
+ }
+@@ -3008,7 +3336,7 @@ void RenderForwardClustered::_render_shadow_end() {
+ 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
+ 
+ 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+-		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
++		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from, {}, false, RENDER_LIST_SECONDARY);
+ 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+ 	}
+ 
+@@ -3058,6 +3386,7 @@ void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, con
+ 	{
+ 		//regular forward for now
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].element_info.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), false, pass_mode, 0, true, false, rp_uniform_set);
++		render_list_params.render_list = RENDER_LIST_SECONDARY;
+ 		_render_list_with_draw_list(&render_list_params, p_fb, RD::DRAW_CLEAR_ALL);
+ 	}
+ 	RD::get_singleton()->draw_command_end_label();
+@@ -3108,6 +3437,7 @@ void RenderForwardClustered::_render_material(const Transform3D &p_cam_transform
+ 
+ 	{
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].element_info.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), true, pass_mode, 0, true, false, rp_uniform_set);
++		render_list_params.render_list = RENDER_LIST_SECONDARY;
+ 		//regular forward for now
+ 		Vector<Color> clear = {
+ 			Color(0, 0, 0, 0),
+@@ -3164,6 +3494,7 @@ void RenderForwardClustered::_render_uv2(const PagedArray<RenderGeometryInstance
+ 
+ 	{
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].element_info.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), true, pass_mode, 0, true, false, rp_uniform_set, true);
++		render_list_params.render_list = RENDER_LIST_SECONDARY;
+ 		//regular forward for now
+ 		Vector<Color> clear = {
+ 			Color(0, 0, 0, 0),
+@@ -3281,6 +3612,7 @@ void RenderForwardClustered::_render_sdfgi(Ref<RenderSceneBuffersRD> p_render_bu
+ 		}
+ 
+ 		RenderListParameters render_list_params(render_list[RENDER_LIST_SECONDARY].elements.ptr(), render_list[RENDER_LIST_SECONDARY].element_info.ptr(), render_list[RENDER_LIST_SECONDARY].elements.size(), true, pass_mode, 0, true, false, rp_uniform_set, false);
++		render_list_params.render_list = RENDER_LIST_SECONDARY;
+ 		_render_list_with_draw_list(&render_list_params, E->value);
+ 	}
+ 
+@@ -3296,6 +3628,7 @@ void RenderForwardClustered::base_uniforms_changed() {
+ 
+ void RenderForwardClustered::_update_render_base_uniform_set() {
+ 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
++	_update_batch_pool_uniform_sets();
+ 
+ 	if (render_base_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(render_base_uniform_set) || (lightmap_texture_array_version != light_storage->lightmap_array_get_version())) {
+ 		if (render_base_uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(render_base_uniform_set)) {
+@@ -5048,6 +5381,14 @@ RenderGeometryInstance *RenderForwardClustered::geometry_instance_create(RID p_b
+ 
+ 	ginstance->data->base = p_base;
+ 	ginstance->data->base_type = type;
++	if (type == RSE::INSTANCE_MULTIMESH) {
++		int *refs = multimesh_geometry_refs.getptr(p_base);
++		if (refs != nullptr) {
++			(*refs)++;
++		} else {
++			multimesh_geometry_refs[p_base] = 1;
++		}
++	}
+ 	ginstance->data->dependency_tracker.userdata = ginstance;
+ 	ginstance->data->dependency_tracker.changed_callback = _geometry_instance_dependency_changed;
+ 	ginstance->data->dependency_tracker.deleted_callback = _geometry_instance_dependency_deleted;
+@@ -5102,6 +5443,15 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_lightmap_capt
+ void RenderForwardClustered::geometry_instance_free(RenderGeometryInstance *p_geometry_instance) {
+ 	GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_geometry_instance);
+ 	ERR_FAIL_NULL(ginstance);
++	if (ginstance->data->base_type == RSE::INSTANCE_MULTIMESH) {
++		int *refs = multimesh_geometry_refs.getptr(ginstance->data->base);
++		if (refs != nullptr) {
++			(*refs)--;
++			if (*refs <= 0) {
++				multimesh_geometry_refs.erase(ginstance->data->base);
++			}
++		}
++	}
+ 	if (ginstance->lightmap_sh != nullptr) {
+ 		geometry_instance_lightmap_sh.free(ginstance->lightmap_sh);
+ 	}
+@@ -5459,6 +5809,29 @@ RenderForwardClustered::~RenderForwardClustered() {
+ 		RD::get_singleton()->free_rid(scene_state.lightmap_capture_buffer);
+ 		for (uint32_t i = 0; i < RENDER_LIST_MAX; i++) {
+ 			scene_state.instance_buffer[i].uninit();
++			for (int variant = 0; variant < 2; variant++) {
++				for (BatchCommandSlot *slot : batch_command_slots[i][variant]) {
++					if (slot->buffer.is_valid()) {
++						RD::get_singleton()->free_rid(slot->buffer);
++					}
++					memdelete(slot);
++				}
++				batch_command_slots[i][variant].clear();
++			}
++		}
++		for (uint32_t i = 0; i < 4; i++) {
++			if (batch_pool_transform_sets[i].is_valid() && RD::get_singleton()->uniform_set_is_valid(batch_pool_transform_sets[i])) {
++				RD::get_singleton()->free_rid(batch_pool_transform_sets[i]);
++			}
++			if (batch_pool_lookup_sets[i].is_valid() && RD::get_singleton()->uniform_set_is_valid(batch_pool_lookup_sets[i])) {
++				RD::get_singleton()->free_rid(batch_pool_lookup_sets[i]);
++			}
++		}
++		if (batch_dummy_lookup_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(batch_dummy_lookup_set)) {
++			RD::get_singleton()->free_rid(batch_dummy_lookup_set);
++		}
++		if (batch_dummy_lookup_buffer.is_valid()) {
++			RD::get_singleton()->free_rid(batch_dummy_lookup_buffer);
+ 		}
+ 		memdelete_arr(scene_state.lightmap_captures);
+ 	}
+diff --git i/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h w/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+index 3dd4f238ea..7f2ed56d6d 100644
+--- i/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
++++ w/servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ -65,6 +65,7 @@ class RenderForwardClustered : public RendererSceneRenderRD {
+ 		RENDER_PASS_UNIFORM_SET = 1,
+ 		TRANSFORMS_UNIFORM_SET = 2,
+ 		MATERIAL_UNIFORM_SET = 3,
++		BATCH_LOOKUP_UNIFORM_SET = 4,
+ 	};
+ 
+ 	enum {
+@@ -239,8 +240,9 @@ private:
+ 		bool use_directional_soft_shadow = false;
+ 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
+ 		bool use_material_feedback = false;
++		RenderListType render_list = RENDER_LIST_MAX;
+ 
+-		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
++		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false, RenderListType p_render_list = RENDER_LIST_MAX) {
+ 			elements = p_elements;
+ 			element_info = p_element_info;
+ 			element_count = p_element_count;
+@@ -258,6 +260,7 @@ private:
+ 			use_directional_soft_shadow = p_use_directional_soft_shadows;
+ 			base_specialization = p_base_specialization;
+ 			use_material_feedback = p_use_material_feedback;
++			render_list = p_render_list;
+ 		}
+ 	};
+ 
+@@ -340,6 +343,7 @@ private:
+ 			uint32_t uv_offset; //packed
+ 			uint32_t multimesh_motion_vectors_current_offset;
+ 			uint32_t multimesh_motion_vectors_previous_offset;
++			uint32_t batch_source_base;
+ 			PushConstantUbershader ubershader;
+ 		};
+ 
+@@ -422,6 +426,8 @@ private:
+ 
+ 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
+ 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
++		uint32_t instance_element_capacity[RENDER_LIST_MAX] = {};
++		uint32_t instance_source_capacity[RENDER_LIST_MAX] = {};
+ 
+ 		LightmapCaptureData *lightmap_captures = nullptr;
+ 		uint32_t max_lightmap_captures;
+@@ -456,7 +462,7 @@ private:
+ 
+ 		LocalVector<ShadowPass> shadow_passes;
+ 
+-		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append);
++		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, uint32_t p_req_source_slots, bool p_append);
+ 	} scene_state;
+ 
+ 	static RenderForwardClustered *singleton;
+@@ -481,6 +487,9 @@ private:
+ 			uint32_t value;
+ 		};
+ 		uint32_t repeat;
++		uint32_t batch_source_base;
++		uint32_t batch_indirect_offset;
++		uint32_t batch_indirect_offset_shadow;
+ 	};
+ 
+ 	static_assert(std::is_trivially_destructible_v<RenderElementInfo>);
+@@ -494,6 +503,31 @@ private:
+ 	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
+ 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false);
+ 
++	/* MultiMesh batch rendering */
++
++	struct BatchCommandSlot {
++		RID buffer;
++		uint32_t capacity = 0;
++		uint32_t uploaded = 0;
++		LocalVector<uint8_t> staging;
++	};
++	LocalVector<BatchCommandSlot *> batch_command_slots[RENDER_LIST_MAX][2];
++	uint32_t batch_command_pass[RENDER_LIST_MAX] = {};
++	uint64_t batch_command_pass_frame[RENDER_LIST_MAX] = {};
++	void _begin_batch_command_pass(RenderListType p_render_list);
++	void _reset_active_batch_commands(RenderListType p_render_list);
++	uint32_t _append_batch_commands(RenderListType p_render_list, int p_variant, const uint32_t *p_commands, uint32_t p_command_bytes);
++	RID _get_batch_command_buffer(RenderListType p_render_list, int p_variant);
++
++	RID batch_pool_transform_sets[4];
++	RID batch_pool_lookup_sets[4];
++	uint32_t batch_pool_set_versions[4] = {};
++	RID batch_dummy_lookup_buffer;
++	RID batch_dummy_lookup_set;
++	void _update_batch_pool_uniform_sets();
++
++	HashMap<RID, int> multimesh_geometry_refs;
++
+ 	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
+ 
+ 	struct GeometryInstanceData;
+diff --git i/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp w/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+index ab3a4a9f4b..4f3ca32dc8 100644
+--- i/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
++++ w/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ -726,7 +726,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
+ 		actions.renames["UV2"] = "uv2_interp";
+ 		actions.renames["COLOR"] = "color_interp";
+ 		actions.renames["POINT_SIZE"] = "point_size";
+-		actions.renames["INSTANCE_ID"] = "INSTANCE_INDEX";
++		actions.renames["INSTANCE_ID"] = "multimesh_instance_id";
+ 		actions.renames["VERTEX_ID"] = "VERTEX_INDEX";
+ 		actions.renames["Z_CLIP_SCALE"] = "z_clip_scale";
+ 
+diff --git i/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h w/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+index 7f9a049622..5391752786 100644
+--- i/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
++++ w/servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+@@ -130,6 +130,7 @@ public:
+ 				uint32_t cluster_has_area_light : 1;
+ 				uint32_t use_lightmap_specular : 1;
+ 				uint32_t material_feedback : 1;
++				uint32_t multimesh_batched : 1;
+ 			};
+ 		};
+ 
+diff --git i/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl w/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+index de1cb92e51..350715639a 100644
+--- i/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
++++ w/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+@@ -134,6 +134,8 @@ layout(location = 9) out float dp_clip;
+ 
+ layout(location = 10) out flat uint instance_index_interp;
+ 
++uint multimesh_instance_id;
++
+ #ifdef USE_MULTIVIEW
+ #extension GL_EXT_multiview : enable
+ #define ViewIndex gl_ViewIndex
+@@ -767,8 +769,15 @@ void _unpack_vertex_attributes(vec4 p_vertex_in, vec3 p_compressed_aabb_position
+ 
+ void main() {
+ 	uint instance_index = draw_call.instance_index;
+-	if (!sc_multimesh()) {
+-		instance_index += INSTANCE_INDEX;
++	if (sc_multimesh_batched()) {
++		uvec2 batch_info = batch_source_lookup.data[INSTANCE_INDEX];
++		instance_index = draw_call.batch_source_base + batch_info.x;
++		multimesh_instance_id = batch_info.y;
++	} else {
++		multimesh_instance_id = INSTANCE_INDEX;
++		if (!sc_multimesh()) {
++			instance_index += INSTANCE_INDEX;
++		}
+ 	}
+ 
+ 	instance_index_interp = instance_index;
+diff --git i/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl w/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
+index 807b2fb971..35cdf437fe 100644
+--- i/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
++++ w/servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
+@@ -28,6 +28,7 @@ layout(push_constant, std430) uniform DrawCall {
+ 	uint uv_offset;
+ 	uint multimesh_motion_vectors_current_offset;
+ 	uint multimesh_motion_vectors_previous_offset;
++	uint batch_source_base;
+ #ifdef UBERSHADER
+ 	uint sc_packed_0;
+ 	uint sc_packed_1;
+@@ -138,6 +139,10 @@ bool sc_multimesh_has_custom_data() {
+ 	return ((sc_packed_1() >> 3) & 1U) != 0;
+ }
+ 
++bool sc_multimesh_batched() {
++	return ((sc_packed_1() >> 8) & 1U) != 0;
++}
++
+ bool sc_fog_use_legacy_blending() {
+ 	return ((sc_packed_1() >> 4) & 1U) != 0;
+ }
+@@ -530,4 +535,11 @@ layout(set = 2, binding = 0, std430) restrict readonly buffer Transforms {
+ }
+ transforms;
+ 
++/* Set 4 MultiMesh batch source lookup */
++
++layout(set = 4, binding = 0, std430) restrict readonly buffer BatchSourceLookup {
++	uvec2 data[];
++}
++batch_source_lookup;
++
+ /* Set 3 User Material */
+diff --git i/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp w/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
+index 8577ffb718..6fec188b07 100644
+--- i/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
++++ w/servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
+@@ -197,6 +197,19 @@ MeshStorage::~MeshStorage() {
+ 
+ 	RD::get_singleton()->free_rid(default_rd_storage_buffer);
+ 
++	for (int i = 0; i < 4; i++) {
++		MultiMeshBatchPool &pool = multimesh_batch_pools[i];
++		if (pool.buffer.is_valid()) {
++			RD::get_singleton()->free_rid(pool.buffer);
++		}
++		if (pool.lookup.is_valid()) {
++			RD::get_singleton()->free_rid(pool.lookup);
++		}
++		pool.buffer = RID();
++		pool.lookup = RID();
++		pool.free_ranges.clear();
++	}
++
+ 	singleton = nullptr;
+ }
+ 
+@@ -1582,6 +1595,8 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
+ 		return;
+ 	}
+ 
++	_multimesh_batch_free(multimesh);
++
+ 	if (multimesh->buffer.is_valid()) {
+ 		RD::get_singleton()->free_rid(multimesh->buffer);
+ 		multimesh->buffer = RID();
+@@ -1638,6 +1653,10 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
+ 		multimesh->buffer = RD::get_singleton()->storage_buffer_create(buffer_size, zeros.span());
+ 	}
+ 
++	if (multimesh->instances > 0 && !multimesh->indirect) {
++		_multimesh_batch_alloc(multimesh);
++	}
++
+ 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
+ }
+ 
+@@ -2181,6 +2200,9 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
+ 			RD::get_singleton()->buffer_update(multimesh->buffer, multimesh->motion_vectors_previous_offset * multimesh->stride_cache * sizeof(float), p_buffer.size() * sizeof(float), r);
+ 		}
+ 		multimesh->buffer_set = true;
++		if (multimesh->batch_slot != UINT32_MAX) {
++			multimesh->batch_pending = true;
++		}
+ 	}
+ 
+ 	if (multimesh->data_cache.size()) {
+@@ -2207,6 +2229,11 @@ RID MeshStorage::_multimesh_get_command_buffer_rd_rid(RID p_multimesh) const {
+ RID MeshStorage::_multimesh_get_buffer_rd_rid(RID p_multimesh) const {
+ 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+ 	ERR_FAIL_NULL_V(multimesh, RID());
++	// The caller may modify the buffer directly on the GPU without going through
++	// the calls that keep the batch pool in sync, so leave this one unbatched.
++	if (multimesh->batch_slot != UINT32_MAX) {
++		multimesh->batch_external = true;
++	}
+ 	return multimesh->buffer;
+ }
+ 
+@@ -2232,6 +2259,166 @@ Vector<float> MeshStorage::_multimesh_get_buffer(RID p_multimesh) const {
+ 	}
+ }
+ 
++void MeshStorage::_multimesh_batch_grow_pool(uint32_t p_pool, uint32_t p_capacity) {
++	MultiMeshBatchPool &pool = multimesh_batch_pools[p_pool];
++	pool.capacity = p_capacity;
++	pool.stride_units = p_pool + 2;
++	pool.version++;
++
++	uint32_t bytes = uint64_t(p_capacity) * pool.stride_units * 4 * sizeof(float);
++	if (pool.buffer.is_valid()) {
++		RD::get_singleton()->free_rid(pool.buffer);
++	}
++	pool.buffer = RD::get_singleton()->storage_buffer_create(bytes);
++
++	if (pool.lookup.is_valid()) {
++		RD::get_singleton()->free_rid(pool.lookup);
++	}
++	pool.lookup = RD::get_singleton()->storage_buffer_create(uint64_t(p_capacity) * sizeof(uint32_t) * 2);
++
++	_multimesh_batch_mark_pool_dirty(p_pool);
++}
++
++void MeshStorage::_multimesh_batch_mark_pool_dirty(uint32_t p_pool) {
++	LocalVector<RID> owned = multimesh_owner.get_owned_list();
++	for (const RID &rid : owned) {
++		MultiMesh *multimesh = multimesh_owner.get_or_null(rid);
++		if (multimesh && multimesh->batch_slot != UINT32_MAX && multimesh->batch_pool == p_pool) {
++			multimesh->batch_pending = true;
++			multimesh->batch_lookup_dirty = true;
++		}
++	}
++}
++
++void MeshStorage::_multimesh_batch_free(MultiMesh *p_multimesh) {
++	if (p_multimesh->batch_slot == UINT32_MAX) {
++		return;
++	}
++	if (p_multimesh->batch_pool < 4 && p_multimesh->instances > 0) {
++		MultiMeshBatchPool &pool = multimesh_batch_pools[p_multimesh->batch_pool];
++		MultiMeshBatchPool::FreeRange range;
++		range.start = p_multimesh->batch_offset;
++		range.length = (uint32_t)p_multimesh->instances;
++		pool.free_ranges.push_back(range);
++
++		// Merge overlapping/adjacent ranges so streamed patches reuse their space.
++		bool merged = true;
++		while (merged) {
++			merged = false;
++			for (uint32_t i = 0; i < pool.free_ranges.size() && !merged; i++) {
++				for (uint32_t j = i + 1; j < pool.free_ranges.size(); j++) {
++					MultiMeshBatchPool::FreeRange &a = pool.free_ranges[i];
++					MultiMeshBatchPool::FreeRange &b = pool.free_ranges[j];
++					if (a.start <= b.start + b.length && b.start <= a.start + a.length) {
++						uint32_t end = MAX(a.start + a.length, b.start + b.length);
++						a.start = MIN(a.start, b.start);
++						a.length = end - a.start;
++						pool.free_ranges.remove_at(j);
++						merged = true;
++						break;
++					}
++				}
++			}
++		}
++	}
++	multimesh_batch_free_slots.push_back(p_multimesh->batch_slot);
++	p_multimesh->batch_slot = UINT32_MAX;
++	p_multimesh->batch_pool = UINT32_MAX;
++	p_multimesh->batch_offset = 0;
++	p_multimesh->batch_pending = false;
++	p_multimesh->batch_lookup_dirty = false;
++	p_multimesh->batch_external = false;
++}
++
++void MeshStorage::_multimesh_batch_alloc(MultiMesh *p_multimesh) {
++	uint32_t stride_units = p_multimesh->stride_cache / 4;
++	if (stride_units < 2 || stride_units > 5) {
++		return;
++	}
++	uint32_t pool_index = stride_units - 2;
++	MultiMeshBatchPool &pool = multimesh_batch_pools[pool_index];
++	uint32_t count = (uint32_t)p_multimesh->instances;
++	uint32_t offset = 0;
++
++	int best = -1;
++	for (int i = 0; i < (int)pool.free_ranges.size(); i++) {
++		if (pool.free_ranges[i].length >= count && (best < 0 || pool.free_ranges[i].start < pool.free_ranges[best].start)) {
++			best = i;
++		}
++	}
++	if (best >= 0) {
++		offset = pool.free_ranges[best].start;
++		if (pool.free_ranges[best].length == count) {
++			pool.free_ranges.remove_at(best);
++		} else {
++			pool.free_ranges[best].start += count;
++			pool.free_ranges[best].length -= count;
++		}
++	} else {
++		offset = pool.capacity;
++		uint32_t needed = offset + count;
++		if (needed > pool.capacity) {
++			uint32_t new_capacity = MAX(needed, MAX(256u, pool.capacity * 2));
++			_multimesh_batch_grow_pool(pool_index, new_capacity);
++		}
++		if (pool.capacity > needed) {
++			MultiMeshBatchPool::FreeRange rest;
++			rest.start = needed;
++			rest.length = pool.capacity - needed;
++			pool.free_ranges.push_back(rest);
++		}
++	}
++
++	p_multimesh->batch_pool = pool_index;
++	p_multimesh->batch_offset = offset;
++	p_multimesh->batch_slot = multimesh_batch_free_slots.is_empty() ? multimesh_batch_slot_count++ : multimesh_batch_free_slots[multimesh_batch_free_slots.size() - 1];
++	if (!multimesh_batch_free_slots.is_empty()) {
++		multimesh_batch_free_slots.remove_at(multimesh_batch_free_slots.size() - 1);
++	}
++	p_multimesh->batch_pending = true;
++	p_multimesh->batch_lookup_dirty = true;
++	p_multimesh->batch_external = false;
++}
++
++bool MeshStorage::multimesh_batch_prepare(RID p_multimesh, uint32_t &r_slot, uint32_t &r_pool, uint32_t &r_base) {
++	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
++	if (multimesh == nullptr || multimesh->batch_slot == UINT32_MAX || multimesh->batch_external ||
++			multimesh->indirect || multimesh->instances <= 0 || multimesh->motion_vectors_enabled ||
++			multimesh->batch_pool >= 4 || !multimesh->buffer.is_valid()) {
++		return false;
++	}
++	Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);
++	if (mesh == nullptr || mesh->surface_count != 1) {
++		return false;
++	}
++	MultiMeshBatchPool &pool = multimesh_batch_pools[multimesh->batch_pool];
++	if (!pool.buffer.is_valid() || !pool.lookup.is_valid()) {
++		return false;
++	}
++
++	uint32_t stride_bytes = multimesh->stride_cache * sizeof(float);
++	if (multimesh->batch_pending) {
++		RD::get_singleton()->buffer_copy(multimesh->buffer, pool.buffer, 0, uint32_t(uint64_t(multimesh->batch_offset) * stride_bytes), uint32_t(uint64_t(multimesh->instances) * stride_bytes));
++		multimesh->batch_pending = false;
++	}
++	if (multimesh->batch_lookup_dirty) {
++		Vector<uint32_t> values;
++		values.resize(multimesh->instances * 2);
++		uint32_t *w = values.ptrw();
++		for (int i = 0; i < multimesh->instances; i++) {
++			w[i * 2] = multimesh->batch_slot;
++			w[i * 2 + 1] = (uint32_t)i;
++		}
++		RD::get_singleton()->buffer_update(pool.lookup, uint64_t(multimesh->batch_offset) * sizeof(uint32_t) * 2, values.size() * sizeof(uint32_t), w);
++		multimesh->batch_lookup_dirty = false;
++	}
++
++	r_slot = multimesh->batch_slot;
++	r_pool = multimesh->batch_pool;
++	r_base = multimesh->batch_offset;
++	return true;
++}
++
+ void MeshStorage::_multimesh_set_visible_instances(RID p_multimesh, int p_visible) {
+ 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+ 	ERR_FAIL_NULL(multimesh);
+@@ -2338,6 +2525,9 @@ void MeshStorage::_update_dirty_multimeshes() {
+ 
+ 				multimesh->previous_data_cache_dirty_region_count = multimesh->data_cache_dirty_region_count;
+ 				multimesh->data_cache_dirty_region_count = 0;
++				if (multimesh->batch_slot != UINT32_MAX) {
++					multimesh->batch_pending = true;
++				}
+ 			}
+ 
+ 			if (multimesh->aabb_dirty) {
+diff --git i/servers/rendering/renderer_rd/storage_rd/mesh_storage.h w/servers/rendering/renderer_rd/storage_rd/mesh_storage.h
+index 7d161772cb..b32ddb70e4 100644
+--- i/servers/rendering/renderer_rd/storage_rd/mesh_storage.h
++++ w/servers/rendering/renderer_rd/storage_rd/mesh_storage.h
+@@ -260,11 +260,42 @@ private:
+ 		bool dirty = false;
+ 		MultiMesh *dirty_list = nullptr;
+ 
++		// MultiMesh batch support (Forward+ only).
++		uint32_t batch_slot = UINT32_MAX; // Stable slot ID for the batch source table.
++		uint32_t batch_pool = UINT32_MAX; // Pool index (stride in vec4 units minus 2).
++		uint32_t batch_offset = 0; // Instance offset in the pool.
++		bool batch_pending = false; // Source transform buffer needs copying into the pool.
++		bool batch_lookup_dirty = false; // Pool lookup entries need updating.
++		bool batch_external = false; // Buffer RID was exposed externally; do not batch.
++
+ 		RendererMeshStorage::MultiMeshInterpolator interpolator;
+ 
+ 		Dependency dependency;
+ 	};
+ 
++	struct MultiMeshBatchPool {
++		struct FreeRange {
++			uint32_t start = 0;
++			uint32_t length = 0;
++		};
++
++		RID buffer; // Storage buffer holding concatenated transforms for this stride.
++		RID lookup; // Storage buffer mapping pool instance index -> batch slot.
++		uint32_t capacity = 0; // In instances.
++		uint32_t stride_units = 0; // In vec4 units per instance.
++		uint32_t version = 0;
++		LocalVector<FreeRange> free_ranges;
++	};
++
++	MultiMeshBatchPool multimesh_batch_pools[4];
++	LocalVector<uint32_t> multimesh_batch_free_slots;
++	uint32_t multimesh_batch_slot_count = 0;
++
++	void _multimesh_batch_alloc(MultiMesh *p_multimesh);
++	void _multimesh_batch_free(MultiMesh *p_multimesh);
++	void _multimesh_batch_grow_pool(uint32_t p_pool, uint32_t p_capacity);
++	void _multimesh_batch_mark_pool_dirty(uint32_t p_pool);
++
+ 	mutable RID_Owner<MultiMesh, true> multimesh_owner;
+ 
+ 	MultiMesh *multimesh_dirty_list = nullptr;
+@@ -468,6 +499,15 @@ public:
+ 		return s->index_count ? s->index_count : s->vertex_count;
+ 	}
+ 
++	_FORCE_INLINE_ uint32_t mesh_surface_get_draw_count(void *p_surface, uint32_t p_lod) const {
++		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
++		if (p_lod > 0 && p_lod - 1 < s->lod_count) {
++			const Mesh::Surface::LOD &lod = s->lods[p_lod - 1];
++			return lod.index_count ? lod.index_count : s->vertex_count;
++		}
++		return s->index_count ? s->index_count : s->vertex_count;
++	}
++
+ 	_FORCE_INLINE_ AABB mesh_surface_get_aabb(void *p_surface) {
+ 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+ 		return s->aabb;
+@@ -700,6 +740,12 @@ public:
+ 	bool _multimesh_uses_motion_vectors_offsets(RID p_multimesh);
+ 	bool _multimesh_uses_motion_vectors(RID p_multimesh);
+ 
++	bool multimesh_batch_prepare(RID p_multimesh, uint32_t &r_slot, uint32_t &r_pool, uint32_t &r_base);
++	uint32_t multimesh_batch_get_slot_count() const { return multimesh_batch_slot_count; }
++	uint32_t multimesh_batch_get_pool_version(uint32_t p_pool) const { return p_pool < 4 ? multimesh_batch_pools[p_pool].version : 0; }
++	RID multimesh_batch_get_pool_buffer(uint32_t p_pool) const { return p_pool < 4 ? multimesh_batch_pools[p_pool].buffer : RID(); }
++	RID multimesh_batch_get_pool_lookup(uint32_t p_pool) const { return p_pool < 4 ? multimesh_batch_pools[p_pool].lookup : RID(); }
++
+ 	_FORCE_INLINE_ bool multimesh_uses_indirect(RID p_multimesh) const {
+ 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+ 		ERR_FAIL_NULL_V(multimesh, false);
