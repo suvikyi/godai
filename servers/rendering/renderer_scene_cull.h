@@ -698,6 +698,8 @@ public:
 
 	struct DirectionalShadowCacheCascade {
 		bool valid = false;
+		bool pending = false; // Dirty but still sampling the previous map until its render turn.
+		const char *pending_reason = nullptr;
 		Frustum frustum; // Full shadow-box prism used to cull casters when rendered.
 		real_t x_min_cam = 0.0;
 		real_t x_max_cam = 0.0;
@@ -712,6 +714,9 @@ public:
 		real_t z_high = 0.0;
 		uint64_t content_hash = 0;
 		uint32_t content_count = 0;
+		uint64_t settings_hash = 0;
+		uint64_t last_render_frame = 0;
+		Transform3D light_transform; // Light basis used to render/sample this cascade.
 	};
 
 	struct DirectionalShadowCache {
@@ -719,9 +724,10 @@ public:
 		RID viewport;
 		int shadow_index = -1;
 		uint64_t layout_generation = 0;
-		uint64_t settings_hash = 0;
+		int shadow_mode = -1;
+		int first_cascade = -1;
+		int splits = 0;
 		uint64_t frame_id = 0;
-		Transform3D light_transform;
 		DirectionalShadowCacheCascade cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 	};
 
@@ -1129,6 +1135,8 @@ public:
 	};
 	DirectionalShadowCacheFrame directional_shadow_cache_frame;
 	uint64_t directional_shadow_cache_frame_counter = 0;
+	uint64_t directional_shadow_cache_soft_render_frame = 0;
+	bool directional_shadow_cache_soft_render_used = false;
 
 	void _invalidate_directional_shadow_cache(InstanceLightData *p_light);
 	uint64_t _directional_shadow_cache_settings_hash(Instance *p_instance, int p_shadow_index, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cache_enabled, int p_cache_first, float p_light_angle_deg, float p_cache_margin_texels, const real_t *p_distances, int p_splits) const;
