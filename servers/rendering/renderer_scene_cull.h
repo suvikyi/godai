@@ -508,7 +508,8 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
 					singleton->_instance_queue_update(instance, false, true);
 				} break;
-				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_BUFFER: {
+				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_BUFFER:
+				case Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM: {
 					singleton->_instance_queue_update(instance, false, false);
 				} break;
 				case Dependency::DEPENDENCY_CHANGED_MESH:

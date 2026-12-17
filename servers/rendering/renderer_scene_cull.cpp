@@ -1600,7 +1600,14 @@ void RendererSceneCull::instance_geometry_set_shader_parameter(RID p_instance, c
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
 
+	if (instance->instance_uniforms.get(p_parameter) == p_value) {
+		return;
+	}
 	instance->instance_uniforms.set(instance->self, p_parameter, p_value);
+	if (instance->scenario && instance->array_index >= 0) {
+		// Instance uniforms can move vertices in the shadow pass without touching instance transform/AABB.
+		_instance_queue_update(instance, false, false);
+	}
 }
 
 Variant RendererSceneCull::instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const {
