@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Godai gorinto icon">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#263f57"/>
+      <stop offset="1" stop-color="#17283b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- rounded-square tile: dark slate blue with a quiet inset rim -->
+  <rect x="6" y="6" width="244" height="244" rx="52" fill="url(#tile)"/>
+  <rect x="7" y="7" width="242" height="242" rx="51" fill="none" stroke="#6d87a0" stroke-opacity="0.35" stroke-width="2"/>
+
+  <!-- void: pointed jewel / flame -->
+  <path fill="#f0e7d5" d="M128 23 C133.5 29 141 35 141 40.5 C141 45.7 135.5 50 128 50 C120.5 50 115 45.7 115 40.5 C115 35 122.5 29 128 23 Z"/>
+
+  <!-- wind: upturned crescent bowl -->
+  <path fill="#b1bfa0" d="M85 59 A43 23 0 0 0 171 59 A43 11 0 0 1 85 59 Z"/>
+
+  <!-- fire: upward triangle -->
+  <path fill="#b85845" d="M128 91 L167 125 L89 125 Z"/>
+
+  <!-- water: sphere, with an orbit line broken where it passes behind -->
+  <circle cx="128" cy="157" r="22" fill="#6c9bb9"/>
+  <path fill="none" stroke="#f0e7d5" stroke-width="3.2" stroke-linecap="round" d="M139.024 137.961 A50 15 -20 1 1 116.976 176.039"/>
+
+  <!-- earth: square block -->
+  <rect x="91" y="189" width="74" height="44" rx="2.5" fill="#be8b4e"/>
+</svg>
