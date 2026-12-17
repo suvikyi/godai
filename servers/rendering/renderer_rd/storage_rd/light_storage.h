@@ -451,6 +451,7 @@ private:
 		int size = 0;
 		bool use_16_bits = true;
 		int current_light = 0;
+		uint64_t layout_generation = 0;
 	} directional_shadow;
 
 	/* SHADOW CUBEMAPS */
@@ -1186,6 +1187,10 @@ public:
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {
 		return directional_shadow.size;
+	}
+
+	_FORCE_INLINE_ uint64_t directional_shadow_get_layout_generation() const override {
+		return directional_shadow.layout_generation;
 	}
 
 	_FORCE_INLINE_ RID direction_shadow_get_fb() {

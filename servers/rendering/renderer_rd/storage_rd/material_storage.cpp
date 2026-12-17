@@ -1895,19 +1895,40 @@ Vector<StringName> MaterialStorage::global_shader_parameter_get_list() const {
 void MaterialStorage::global_shader_parameter_set(const StringName &p_name, const Variant &p_value) {
 	ERR_FAIL_COND(!global_shader_uniforms.variables.has(p_name));
 	GlobalShaderUniforms::Variable &gv = global_shader_uniforms.variables[p_name];
+	Variant old_value = gv.value;
 	gv.value = p_value;
 	if (gv.override.get_type() == Variant::NIL) {
+		const bool changed = old_value != p_value;
 		if (gv.buffer_index >= 0) {
 			//buffer
-			_global_shader_uniform_store_in_buffer(gv.buffer_index, gv.type, gv.value);
-			_global_shader_uniform_mark_buffer_dirty(gv.buffer_index, gv.buffer_elements);
-		} else {
+			if (changed) {
+				_global_shader_uniform_store_in_buffer(gv.buffer_index, gv.type, gv.value);
+				_global_shader_uniform_mark_buffer_dirty(gv.buffer_index, gv.buffer_elements);
+			}
+		} else if (changed) {
 			//texture
 			MaterialStorage *material_storage = MaterialStorage::get_singleton();
 			for (const RID &E : gv.texture_materials) {
 				Material *material = material_storage->get_material(E);
 				ERR_CONTINUE(!material);
 				material_storage->_material_queue_update(material, false, true);
+			}
+		}
+		if (changed) {
+			if (gv.buffer_index >= 0) {
+				for (const RID &E : global_shader_uniforms.materials_using_buffer) {
+					Material *material = material_owner.get_or_null(E);
+					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
+						material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
+					}
+				}
+			} else {
+				for (const RID &E : gv.texture_materials) {
+					Material *material = material_owner.get_or_null(E);
+					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
+						material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
+					}
+				}
 			}
 		}
 	}
@@ -1922,7 +1943,10 @@ void MaterialStorage::global_shader_parameter_set_override(const StringName &p_n
 
 	GlobalShaderUniforms::Variable &gv = global_shader_uniforms.variables[p_name];
 
+	Variant old_effective = gv.override.get_type() == Variant::NIL ? gv.value : gv.override;
 	gv.override = p_value;
+	Variant new_effective = gv.override.get_type() == Variant::NIL ? gv.value : gv.override;
+	const bool changed = old_effective != new_effective;
 
 	if (gv.buffer_index >= 0) {
 		//buffer
@@ -1940,6 +1964,23 @@ void MaterialStorage::global_shader_parameter_set_override(const StringName &p_n
 			Material *material = material_storage->get_material(E);
 			ERR_CONTINUE(!material);
 			material_storage->_material_queue_update(material, false, true);
+		}
+	}
+	if (changed) {
+		if (gv.buffer_index >= 0) {
+			for (const RID &E : global_shader_uniforms.materials_using_buffer) {
+				Material *material = material_owner.get_or_null(E);
+				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
+					material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
+				}
+			}
+		} else {
+			for (const RID &E : gv.texture_materials) {
+				Material *material = material_owner.get_or_null(E);
+				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
+					material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
+				}
+			}
 		}
 	}
 }
@@ -2575,6 +2616,14 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
 
+	Variant old_value;
+	if (material->params.has(p_param)) {
+		old_value = material->params[p_param];
+	}
+	if (old_value == p_value) {
+		return;
+	}
+
 	if (p_value.get_type() == Variant::NIL) {
 		material->params.erase(p_param);
 	} else {
@@ -2583,6 +2632,10 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 	}
 
 	if (material->shader && material->shader->data) { //shader is valid
+		if (material->shader->data->uses_vertex_shader()) {
+			// A vertex-stage uniform can move shadow casters without changing instance transforms/AABBs.
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
+		}
 		bool is_texture = material->shader->data->is_parameter_texture(p_param);
 		_material_queue_update(material, !is_texture, is_texture);
 	} else {

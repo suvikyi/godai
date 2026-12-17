@@ -204,6 +204,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_normal_texture = gen_code.uses_normal_roughness_texture;
 	uses_vertex_time = gen_code.uses_vertex_time;
 	uses_fragment_time = gen_code.uses_fragment_time;
+	used_global_parameters = gen_code.used_global_uniforms;
 	uses_normal |= uses_normal_map;
 	uses_normal |= uses_bent_normal_map;
 	uses_tangent |= uses_normal_map;
@@ -249,6 +250,18 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 bool SceneShaderForwardClustered::ShaderData::is_animated() const {
 	return (uses_fragment_time && uses_discard) || (uses_vertex_time && uses_vertex);
+}
+
+bool SceneShaderForwardClustered::ShaderData::uses_vertex_shader() const {
+	// Parameters consumed by the shadow pass can move vertices in vertex() or
+	// change fragment coverage (discard / alpha scissor/threshold / alpha hash /
+	// depth-prepass alpha) when rendering the depth-only shadow shader.
+	return uses_vertex || uses_position || writes_modelview_or_projection ||
+			uses_discard || uses_alpha_clip || uses_alpha_antialiasing || (uses_alpha && uses_depth_prepass_alpha);
+}
+
+bool SceneShaderForwardClustered::ShaderData::uses_global_parameter(const StringName &p_name) const {
+	return used_global_parameters.has(p_name);
 }
 
 bool SceneShaderForwardClustered::ShaderData::casts_shadows() const {

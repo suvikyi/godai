@@ -904,6 +904,7 @@ public:
 	virtual void directional_shadow_atlas_set_size(int p_size, bool p_16_bits = true) override;
 	virtual int get_directional_light_shadow_size(RID p_light_instance) override;
 	virtual void set_directional_shadow_count(int p_count) override;
+	virtual uint64_t directional_shadow_get_layout_generation() const override { return 0; }
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();

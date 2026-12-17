@@ -73,6 +73,8 @@ public:
 	virtual RID mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface) const = 0;
 
 	virtual int mesh_get_surface_count(RID p_mesh) const = 0;
+	// Shadow-pass LOD index for a mesh surface (0 = base LOD, no LODs or threshold <= 0).
+	virtual uint32_t mesh_surface_get_lod_index(RID p_mesh, int p_surface, float p_model_scale, float p_distance_threshold, float p_mesh_lod_threshold) const { return 0; }
 
 	virtual void mesh_set_custom_aabb(RID p_mesh, const AABB &p_aabb) = 0;
 	virtual AABB mesh_get_custom_aabb(RID p_mesh) const = 0;

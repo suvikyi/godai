@@ -109,6 +109,8 @@ public:
 
 	virtual void configure(const RenderSceneBuffersConfiguration *p_config) = 0;
 
+	virtual Size2i get_internal_size() const { return Size2i(); }
+
 	// for those settings that are unlikely to require buffers to be recreated, we'll add setters
 	virtual void set_fsr_sharpness(float p_fsr_sharpness) = 0;
 	virtual void set_texture_mipmap_bias(float p_texture_mipmap_bias) = 0;
