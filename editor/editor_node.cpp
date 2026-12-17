@@ -6202,11 +6202,11 @@ String EditorNode::_get_system_info() const {
 	}
 	const String distribution_version = OS::get_singleton()->get_version_alias();
 
-	String godot_version = "Godot v" + String(GODOT_VERSION_FULL_CONFIG);
+	String godai_version = "Godai v" + String(GODOT_VERSION_FULL_CONFIG);
 	if (String(GODOT_VERSION_BUILD) != "official") {
 		String hash = String(GODOT_VERSION_HASH);
 		hash = hash.is_empty() ? String("unknown") : vformat("(%s)", hash.left(9));
-		godot_version += " " + hash;
+		godai_version += " " + hash;
 	}
 
 	String display_session_type;
@@ -6294,7 +6294,7 @@ String EditorNode::_get_system_info() const {
 
 	// Join info.
 	Vector<String> info;
-	info.push_back(godot_version);
+	info.push_back(godai_version);
 	String distribution_display_session_type = distribution_name;
 	if (!distribution_version.is_empty()) {
 		distribution_display_session_type += " " + distribution_version;
