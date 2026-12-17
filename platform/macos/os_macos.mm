@@ -505,7 +505,8 @@ String OS_MacOS::get_bundle_icon_name() const {
 
 // Get properly capitalized engine name for system paths
 String OS_MacOS::get_godot_dir_name() const {
-	return String(GODOT_VERSION_SHORT_NAME).capitalize();
+	// Compatibility: user data and config directories stay under "Godot".
+	return "Godot";
 }
 
 String OS_MacOS::get_system_dir(SystemDir p_dir, bool p_shared_storage) const {
