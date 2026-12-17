@@ -77,6 +77,7 @@ public:
 		virtual void get_shader_uniform_list(List<PropertyInfo> *p_param_list) const;
 		virtual void get_instance_param_list(List<RendererMaterialStorage::InstanceShaderParam> *p_param_list) const;
 		virtual bool is_parameter_texture(const StringName &p_param) const;
+		virtual bool uses_global_parameter(const StringName &p_name) const { return false; }
 
 		virtual void set_code(const String &p_Code) = 0;
 		virtual bool is_animated() const = 0;

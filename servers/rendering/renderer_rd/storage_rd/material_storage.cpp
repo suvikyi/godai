@@ -1918,14 +1918,14 @@ void MaterialStorage::global_shader_parameter_set(const StringName &p_name, cons
 			if (gv.buffer_index >= 0) {
 				for (const RID &E : global_shader_uniforms.materials_using_buffer) {
 					Material *material = material_owner.get_or_null(E);
-					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader()) {
+					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
 						material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
 					}
 				}
 			} else {
 				for (const RID &E : gv.texture_materials) {
 					Material *material = material_owner.get_or_null(E);
-					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader()) {
+					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
 						material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
 					}
 				}
@@ -1970,14 +1970,14 @@ void MaterialStorage::global_shader_parameter_set_override(const StringName &p_n
 		if (gv.buffer_index >= 0) {
 			for (const RID &E : global_shader_uniforms.materials_using_buffer) {
 				Material *material = material_owner.get_or_null(E);
-				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader()) {
+				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
 					material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
 				}
 			}
 		} else {
 			for (const RID &E : gv.texture_materials) {
 				Material *material = material_owner.get_or_null(E);
-				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader()) {
+				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
 					material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
 				}
 			}
