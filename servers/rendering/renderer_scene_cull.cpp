@@ -2244,10 +2244,10 @@ uint64_t RendererSceneCull::_directional_shadow_cache_settings_hash(Instance *p_
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)light_storage->light_get_cull_mask(base));
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)light_storage->light_get_bake_mode(base));
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)p_instance->layer_mask);
-	// The effective cascade split distances depend on camera near/far and shadow_max_distance. Quantize to 1 cm
-	// so tiny clip-plane drift does not thrash the cache while a materially different cascade split does.
+	// The effective cascade split distances depend on camera near/far and shadow_max_distance. Quantize finely
+	// so clip-plane drift does not leave stale cascade scales/fits while a materially different cascade split does.
 	for (int i = 0; i < p_splits + 1; i++) {
-		hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(Math::snapped(p_distances[i], 0.01)));
+		hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(Math::snapped(p_distances[i], 0.00001)));
 	}
 	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SIZE)));
 	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE)));
@@ -2506,7 +2506,8 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 						inside_projection = false;
 					}
 					if (d_x < cc.cull_x_min - box_epsilon || d_x > cc.cull_x_max + box_epsilon ||
-							d_y < cc.cull_y_min - box_epsilon || d_y > cc.cull_y_max + box_epsilon) {
+							d_y < cc.cull_y_min - box_epsilon || d_y > cc.cull_y_max + box_epsilon ||
+							d_z < cc.cull_z_min - box_epsilon) {
 						inside_cull = false;
 					}
 					if (j > 0) {
@@ -2759,9 +2760,10 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			//top/bottom
 			light_frustum_planes.write[2] = Plane(y_vec, cull_y_max);
 			light_frustum_planes.write[3] = Plane(-y_vec, -cull_y_min);
-			//near/far
+			//near/far; casters past the far-light plane are not needed, but expand it by the cache margin so
+			//receivers moving inside the cache margin still find casters the cached render kept behind it.
 			light_frustum_planes.write[4] = Plane(z_vec, z_max + 1e6);
-			light_frustum_planes.write[5] = Plane(-z_vec, -z_min); // z_min is ok, since casters further than far-light plane are not needed
+			light_frustum_planes.write[5] = Plane(-z_vec, -z_min + cull_margin);
 		}
 
 		// a pre pass will need to be needed to determine the actual z-near to be used
@@ -2811,6 +2813,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				cache_cascade->cull_x_max = cull_x_max;
 				cache_cascade->cull_y_min = cull_y_min;
 				cache_cascade->cull_y_max = cull_y_max;
+				cache_cascade->cull_z_min = z_min - cull_margin;
 				cache_cascade->z_low = z_min_cam;
 				cache_cascade->z_high = z_max;
 				cache_cascade->light_transform = Transform3D(light_transform.basis, Vector3());

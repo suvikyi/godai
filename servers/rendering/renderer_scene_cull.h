@@ -710,6 +710,7 @@ public:
 		real_t cull_y_min = 0.0;
 		real_t cull_y_max = 0.0;
 		real_t proj_slop = 0.0;
+		real_t cull_z_min = 0.0;
 		real_t z_low = 0.0;
 		real_t z_high = 0.0;
 		uint64_t content_hash = 0;
