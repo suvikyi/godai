@@ -2430,6 +2430,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	struct CascadeAction {
 		bool cached = false;
 		bool needs_render = false;
+		bool immediate = false; // Fit left cached coverage: must render this frame, never defer.
 		bool defer = false;
 		const char *reason = nullptr;
 	};
@@ -2448,20 +2449,18 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		return camera_matrix;
 	};
 
-	// Pass 1: decide which cached cascades can stay cached, and queue dirty ones. At most one soft dirty
-	// cascade renders per frame across all directional lights; structural resets render all immediately.
+	// Pass 1: decide which cached cascades can stay cached, and queue dirty ones. A cascade whose
+	// receiver left the cached projection/cull/depth coverage (moved_proj/moved_cull/z_moved) must
+	// render the same frame; only content/settings/light-angle invalidations while coverage still
+	// holds are spread with the one-soft-cascade-per-frame budget across directional lights.
 	if (cache_can_run) {
 		for (int i = cache_first; i < splits; i++) {
 			DirectionalShadowCacheCascade &cc = cache.cascades[i];
 			CascadeAction &action = actions[i];
 			if (!cc.valid) {
 				action.needs_render = true;
+				action.immediate = true;
 				action.reason = cache_hard_reset ? cache_hard_reason : "new";
-				continue;
-			}
-			if (cc.pending) {
-				action.needs_render = true;
-				action.reason = cc.pending_reason != nullptr ? cc.pending_reason : "pending";
 				continue;
 			}
 
@@ -2469,26 +2468,15 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			Vector3 endpoints[8];
 			if (!camera_matrix.get_endpoints(p_cam_transform, endpoints)) {
 				action.needs_render = true;
+				action.immediate = true;
 				action.reason = "new";
 				continue;
 			}
 
-			const char *reason = nullptr;
-			if (cc.settings_hash != cache_settings_hash) {
-				reason = "settings";
-			} else {
-				float max_angle = 0.0f;
-				for (int axis = 0; axis < 3; axis++) {
-					Vector3 now = light_transform.basis.get_column(axis).normalized();
-					Vector3 old = cc.light_transform.basis.get_column(axis).normalized();
-					max_angle = MAX(max_angle, Math::acos(CLAMP(now.dot(old), -1.0f, 1.0f)));
-				}
-				if (max_angle > Math::deg_to_rad(cache_light_angle_deg)) {
-					reason = "light_angle";
-				}
-			}
-			if (reason == nullptr) {
-				bool matches = true;
+			// Containment is checked every frame, even for already-pending cascades and changed
+			// settings/light angle, so a deferred cascade can never sample a map its receiver left.
+			const char *fit_reason = nullptr;
+			{
 				const real_t box_epsilon = 1e-4;
 				Vector3 cached_x_vec = cc.light_transform.basis.get_column(Vector3::AXIS_X).normalized();
 				Vector3 cached_y_vec = cc.light_transform.basis.get_column(Vector3::AXIS_Y).normalized();
@@ -2516,21 +2504,45 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 					}
 				}
 				if (!inside_projection) {
-					matches = false;
-					reason = "moved_proj";
+					fit_reason = "moved_proj";
 				} else if (!inside_cull) {
-					matches = false;
-					reason = "moved_cull";
+					fit_reason = "moved_cull";
 				} else if (endpoint_z_min < cc.z_low - 1e-4 || endpoint_z_max > cc.z_high + 1e-4) {
-					matches = false;
-					reason = "z_moved";
+					fit_reason = "z_moved";
 				}
-				if (matches) {
-					uint32_t caster_count = 0;
-					uint64_t caster_hash = _directional_shadow_caster_hash(p_instance->scenario, cc.frustum, cull.shadows[p_shadow_index].caster_mask, directional_shadow_cache_frame.visible_layers, &caster_count);
-					if (caster_count != cc.content_count || caster_hash != cc.content_hash) {
-						reason = "content";
-					}
+			}
+			if (fit_reason != nullptr) {
+				action.needs_render = true;
+				action.immediate = true;
+				action.reason = fit_reason;
+				continue;
+			}
+
+			if (cc.pending) {
+				action.needs_render = true;
+				action.reason = cc.pending_reason != nullptr ? cc.pending_reason : "pending";
+				continue;
+			}
+
+			const char *reason = nullptr;
+			if (cc.settings_hash != cache_settings_hash) {
+				reason = "settings";
+			} else {
+				float max_angle = 0.0f;
+				for (int axis = 0; axis < 3; axis++) {
+					Vector3 now = light_transform.basis.get_column(axis).normalized();
+					Vector3 old = cc.light_transform.basis.get_column(axis).normalized();
+					max_angle = MAX(max_angle, Math::acos(CLAMP(now.dot(old), -1.0f, 1.0f)));
+				}
+				if (max_angle > Math::deg_to_rad(cache_light_angle_deg)) {
+					reason = "light_angle";
+				}
+			}
+			if (reason == nullptr) {
+				uint32_t caster_count = 0;
+				uint64_t caster_hash = _directional_shadow_caster_hash(p_instance->scenario, cc.frustum, cull.shadows[p_shadow_index].caster_mask, directional_shadow_cache_frame.visible_layers, &caster_count);
+				if (caster_count != cc.content_count || caster_hash != cc.content_hash) {
+					reason = "content";
 				}
 			}
 			if (reason != nullptr) {
@@ -2548,38 +2560,56 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				actions[i].reason = cache_hard_reason;
 			}
 		} else {
-			if (directional_shadow_cache_soft_render_frame != directional_shadow_cache_frame.frame_id) {
-				directional_shadow_cache_soft_render_frame = directional_shadow_cache_frame.frame_id;
-				directional_shadow_cache_soft_render_used = false;
-			}
-			int selected = -1;
-			uint64_t selected_last = 0;
+			bool any_immediate = false;
 			for (int i = cache_first; i < splits; i++) {
-				if (!actions[i].needs_render) {
-					continue;
-				}
-				uint64_t last = cache.cascades[i].last_render_frame;
-				if (selected == -1 || last < selected_last) {
-					selected = i;
-					selected_last = last;
+				if (actions[i].needs_render && actions[i].immediate) {
+					any_immediate = true;
+					break;
 				}
 			}
-			if (selected >= 0 && !directional_shadow_cache_soft_render_used) {
-				directional_shadow_cache_soft_render_used = true;
+			if (any_immediate) {
+				// Render every cascade whose receiver left coverage this frame, and defer only the
+				// soft invalidations to the next frames.
 				for (int i = cache_first; i < splits; i++) {
-					if (!actions[i].needs_render || i == selected) {
-						continue;
+					if (actions[i].needs_render && !actions[i].immediate) {
+						actions[i].needs_render = false;
+						actions[i].defer = true;
 					}
-					actions[i].needs_render = false;
-					actions[i].defer = true;
 				}
 			} else {
+				if (directional_shadow_cache_soft_render_frame != directional_shadow_cache_frame.frame_id) {
+					directional_shadow_cache_soft_render_frame = directional_shadow_cache_frame.frame_id;
+					directional_shadow_cache_soft_render_used = false;
+				}
+				int selected = -1;
+				uint64_t selected_last = 0;
 				for (int i = cache_first; i < splits; i++) {
 					if (!actions[i].needs_render) {
 						continue;
 					}
-					actions[i].needs_render = false;
-					actions[i].defer = true;
+					uint64_t last = cache.cascades[i].last_render_frame;
+					if (selected == -1 || last < selected_last) {
+						selected = i;
+						selected_last = last;
+					}
+				}
+				if (selected >= 0 && !directional_shadow_cache_soft_render_used) {
+					directional_shadow_cache_soft_render_used = true;
+					for (int i = cache_first; i < splits; i++) {
+						if (!actions[i].needs_render || i == selected) {
+							continue;
+						}
+						actions[i].needs_render = false;
+						actions[i].defer = true;
+					}
+				} else {
+					for (int i = cache_first; i < splits; i++) {
+						if (!actions[i].needs_render) {
+							continue;
+						}
+						actions[i].needs_render = false;
+						actions[i].defer = true;
+					}
 				}
 			}
 		}
