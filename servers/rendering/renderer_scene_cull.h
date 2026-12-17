@@ -1120,6 +1120,8 @@ public:
 		bool main_view = false;
 		RID viewport;
 		uint32_t visible_layers = 0xFFFFFFFF;
+		uint64_t viewport_visibility_mask = 0;
+		Vector3 camera_position;
 		float screen_mesh_lod_threshold = 0.0f;
 		Size2i render_size;
 		uint64_t frame_id = 0;
@@ -1128,7 +1130,7 @@ public:
 	uint64_t directional_shadow_cache_frame_counter = 0;
 
 	void _invalidate_directional_shadow_cache(InstanceLightData *p_light);
-	uint64_t _directional_shadow_cache_settings_hash(Instance *p_instance, int p_shadow_index, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cache_enabled, int p_cache_first, float p_light_angle_deg, float p_cache_margin_texels) const;
+	uint64_t _directional_shadow_cache_settings_hash(Instance *p_instance, int p_shadow_index, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cache_enabled, int p_cache_first, float p_light_angle_deg, float p_cache_margin_texels, const real_t *p_distances, int p_splits) const;
 	uint64_t _directional_shadow_caster_hash(const Scenario *p_scenario, const Frustum &p_frustum, uint32_t p_caster_mask, uint32_t p_visible_layers, uint32_t *r_count) const;
 
 	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);

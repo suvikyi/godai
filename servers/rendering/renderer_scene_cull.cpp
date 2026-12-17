@@ -2201,7 +2201,7 @@ void RendererSceneCull::_invalidate_directional_shadow_cache(InstanceLightData *
 	}
 }
 
-uint64_t RendererSceneCull::_directional_shadow_cache_settings_hash(Instance *p_instance, int p_shadow_index, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cache_enabled, int p_cache_first, float p_light_angle_deg, float p_cache_margin_texels) const {
+uint64_t RendererSceneCull::_directional_shadow_cache_settings_hash(Instance *p_instance, int p_shadow_index, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cache_enabled, int p_cache_first, float p_light_angle_deg, float p_cache_margin_texels, const real_t *p_distances, int p_splits) const {
 	RendererLightStorage *light_storage = RSG::light_storage;
 	RID base = p_instance->base;
 
@@ -2230,6 +2230,15 @@ uint64_t RendererSceneCull::_directional_shadow_cache_settings_hash(Instance *p_
 	hash = _cascade_cache_hash_combine(hash, light_storage->light_directional_get_blend_splits(base) ? 1 : 0);
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)light_storage->light_directional_get_sky_mode(base));
 	hash = _cascade_cache_hash_combine(hash, (uint64_t)light_storage->light_get_shadow_caster_mask(base));
+	hash = _cascade_cache_hash_combine(hash, light_storage->light_get_reverse_cull_face_mode(base) ? 1 : 0);
+	hash = _cascade_cache_hash_combine(hash, (uint64_t)light_storage->light_get_cull_mask(base));
+	hash = _cascade_cache_hash_combine(hash, (uint64_t)light_storage->light_get_bake_mode(base));
+	hash = _cascade_cache_hash_combine(hash, (uint64_t)p_instance->layer_mask);
+	// The effective cascade split distances depend on camera near/far and shadow_max_distance. Quantize to 1 cm
+	// so tiny clip-plane drift does not thrash the cache while a materially different cascade split does.
+	for (int i = 0; i < p_splits + 1; i++) {
+		hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(Math::snapped(p_distances[i], 0.01)));
+	}
 	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SIZE)));
 	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE)));
 	hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE)));
@@ -2273,6 +2282,30 @@ uint64_t RendererSceneCull::_directional_shadow_caster_hash(const Scenario *p_sc
 			hash = _cascade_cache_hash_combine(hash, (uint64_t)(uintptr_t)instance);
 			hash = _cascade_cache_hash_combine(hash, instance->version);
 			hash = _cascade_cache_hash_combine(hash, ((uint64_t)idata.flags << 32) | (uint64_t)idata.layer_mask);
+			hash = _cascade_cache_hash_combine(hash, instance->visible ? 1 : 0);
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(instance->visibility_range_begin));
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(instance->visibility_range_end));
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(instance->visibility_range_begin_margin));
+			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(instance->visibility_range_end_margin));
+			hash = _cascade_cache_hash_combine(hash, (uint64_t)instance->visibility_range_fade_mode);
+			hash = _cascade_cache_hash_combine(hash, (uint64_t)(uintptr_t)instance->visibility_parent);
+			if (instance->visibility_index != -1) {
+				const InstanceVisibilityData &vd = p_scenario->instance_visibility[instance->visibility_index];
+				float dist = directional_shadow_cache_frame.camera_position.distance_to(vd.position);
+				float begin_offset = -vd.range_begin_margin;
+				float end_offset = vd.range_end_margin;
+				if (vd.fade_mode == RSE::VISIBILITY_RANGE_FADE_DISABLED && !(directional_shadow_cache_frame.viewport_visibility_mask & vd.viewport_state)) {
+					begin_offset = -begin_offset;
+					end_offset = -end_offset;
+				}
+				bool in_range = true;
+				if (vd.range_end > 0.0f && dist > vd.range_end + end_offset) {
+					in_range = false;
+				} else if (vd.range_begin > 0.0f && dist < vd.range_begin + begin_offset) {
+					in_range = false;
+				}
+				hash = _cascade_cache_hash_combine(hash, in_range ? 1 : 0);
+			}
 			const AABB &aabb = instance->transformed_aabb;
 			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(aabb.position.x));
 			hash = _cascade_cache_hash_combine(hash, _cascade_cache_real_bits(aabb.position.y));
@@ -2308,11 +2341,41 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	bool cache_renderer_supported = OS::get_singleton()->get_current_rendering_method() == "forward_plus";
 	bool cache_can_run = cache_enabled && cache_renderer_supported && directional_shadow_cache_frame.main_view;
 	DirectionalShadowCache &cache = light->directional_shadow_cache;
+
+	real_t max_distance = p_cam_projection.get_z_far();
+	real_t shadow_max = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE);
+	if (shadow_max > 0 && !p_cam_orthogonal) { //its impractical (and leads to unwanted behaviors) to set max distance in orthogonal camera
+		max_distance = MIN(shadow_max, max_distance);
+	}
+	max_distance = MAX(max_distance, p_cam_projection.get_z_near() + 0.001);
+	real_t min_distance = MIN(p_cam_projection.get_z_near(), max_distance);
+	real_t range = max_distance - min_distance;
+
+	int splits = 0;
+	switch (RSG::light_storage->light_directional_get_shadow_mode(p_instance->base)) {
+		case RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL:
+			splits = 1;
+			break;
+		case RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS:
+			splits = 2;
+			break;
+		case RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS:
+			splits = 4;
+			break;
+	}
+
+	real_t distances[5];
+	distances[0] = min_distance;
+	for (int i = 0; i < splits; i++) {
+		distances[i + 1] = min_distance + RSG::light_storage->light_get_param(p_instance->base, RSE::LightParam(RSE::LIGHT_PARAM_SHADOW_SPLIT_1_OFFSET + i)) * range;
+	}
+	distances[splits] = max_distance;
+
 	uint64_t cache_settings_hash = 0;
 	bool cache_light_ok = false;
 	const char *cache_light_reason = "off";
 	if (cache_can_run) {
-		cache_settings_hash = _directional_shadow_cache_settings_hash(p_instance, p_shadow_index, p_cam_projection, p_cam_orthogonal, p_cam_vaspect, cache_enabled, cache_first, cache_light_angle_deg, cache_margin_texels);
+		cache_settings_hash = _directional_shadow_cache_settings_hash(p_instance, p_shadow_index, p_cam_projection, p_cam_orthogonal, p_cam_vaspect, cache_enabled, cache_first, cache_light_angle_deg, cache_margin_texels, distances, splits);
 		cache_light_ok = cache.initialized;
 		if (!cache_light_ok) {
 			cache_light_reason = "init";
@@ -2352,39 +2415,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		}
 	}
 
-	real_t max_distance = p_cam_projection.get_z_far();
-	real_t shadow_max = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE);
-	if (shadow_max > 0 && !p_cam_orthogonal) { //its impractical (and leads to unwanted behaviors) to set max distance in orthogonal camera
-		max_distance = MIN(shadow_max, max_distance);
-	}
-	max_distance = MAX(max_distance, p_cam_projection.get_z_near() + 0.001);
-	real_t min_distance = MIN(p_cam_projection.get_z_near(), max_distance);
-
 	real_t pancake_size = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE);
-
-	real_t range = max_distance - min_distance;
-
-	int splits = 0;
-	switch (RSG::light_storage->light_directional_get_shadow_mode(p_instance->base)) {
-		case RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL:
-			splits = 1;
-			break;
-		case RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS:
-			splits = 2;
-			break;
-		case RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS:
-			splits = 4;
-			break;
-	}
-
-	real_t distances[5];
-
-	distances[0] = min_distance;
-	for (int i = 0; i < splits; i++) {
-		distances[i + 1] = min_distance + RSG::light_storage->light_get_param(p_instance->base, RSE::LightParam(RSE::LIGHT_PARAM_SHADOW_SPLIT_1_OFFSET + i)) * range;
-	};
-
-	distances[splits] = max_distance;
 
 	real_t texture_size = RSG::light_storage->get_directional_light_shadow_size(light->instance);
 
@@ -3639,6 +3670,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		directional_shadow_cache_frame.frame_id = directional_shadow_cache_frame_counter;
 		directional_shadow_cache_frame.viewport = p_viewport;
 		directional_shadow_cache_frame.visible_layers = p_visible_layers;
+		directional_shadow_cache_frame.camera_position = camera_position;
 		directional_shadow_cache_frame.screen_mesh_lod_threshold = p_screen_mesh_lod_threshold;
 		directional_shadow_cache_frame.render_size = p_render_buffers.is_valid() ? p_render_buffers->get_internal_size() : Size2i();
 	}
@@ -3716,6 +3748,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
+		directional_shadow_cache_frame.viewport_visibility_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
 			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
