@@ -1176,7 +1176,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			goto error;
 
 		} else if (arg == "--version") {
-			print_line(get_full_version_string());
+			print_line(String(GODOT_VERSION_NAME) + " v" + get_full_version_string());
 			exit_err = ERR_HELP; // Hack to force an early exit in `main()` with a success code.
 			goto error;
 

@@ -1,5 +1,5 @@
-short_name = "godot"
-name = "Godot Engine"
+short_name = "godai"
+name = "Godai Engine"
 major = 4
 minor = 8
 patch = 0
