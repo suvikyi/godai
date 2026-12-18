@@ -1,8 +1,13 @@
 # Godai: engine changes
 
 Godai is Godot 4.8 with changes for one game. This file lists every change we
-make, try or consider, with why and what it measured. Each change lives on its
-own branch from `sidereal-4.8` (tag `4.8-stable`) until it proves itself.
+make, try or consider, with why and what it measured.
+
+Branches: `master` mirrors Godot's `master` and never carries our changes.
+`godai-4.8` is our engine, built on Godot's `4.8-stable` tag, and is the fork's
+default branch. Each change lives on its own branch from `godai-4.8` until it
+proves itself. A new Godot release gets a new branch (`godai-4.9` from
+`4.9-stable`) with our changes carried across; the old one stays as it was.
 
 Rules: a change goes in only if it beats stock Godot on measured frames or load
 times, with the same image, and nothing drawn less. Keep each change small, so
@@ -37,6 +42,11 @@ Nothing right now.
   culled caster volumes by the cache margin when the setting is on.
 
 ## Possible
+
+- **Find out why "Setup Sky" got cheaper.** The engine comparison shows the
+  Setup Sky step at 0.059 ms on stock Godot and 0.001 ms on Godai, and none of
+  our changes touch the sky. Not counted as a gain until we know why; it could
+  be a measurement or ordering difference rather than less work.
 
 - **Geomorphing between mesh LODs.** LOD switches pop because each level is a
   separate mesh. If the importer recorded, for every vertex, where it ends up in
