@@ -21,8 +21,9 @@ Nothing right now.
 ## Done
 
 - **Branding as Godai.** Product name, `--version`, binary name
-  (`godai.linuxbsd.editor.x86_64`), Linux desktop files, and the lead's cyborg
-  icon in the window, splash, About, project manager and editor icons. Data
+  (`godai.linuxbsd.editor.x86_64`), Linux desktop files, and the lead's komainu
+  logo in the window, splash, About, project manager and editor icons; its SVG
+  source is `misc/godai/icon_source.svg`. Data
   and config folders keep Godot's names (`~/.local/share/godot`, `user://`),
   so settings and game data stay put; GDExtension compatibility and every
   licence notice are unchanged; About says Godai is based on Godot Engine.
