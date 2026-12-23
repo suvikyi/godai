@@ -242,6 +242,8 @@ private:
 			uint32_t elements = 0;
 		};
 
+		uint64_t shadow_version = 0;
+
 		List<RID> materials_using_buffer;
 		List<RID> materials_using_texture;
 
@@ -260,6 +262,7 @@ private:
 	} global_shader_uniforms;
 
 	int32_t _global_shader_uniform_allocate(uint32_t p_elements);
+	void _global_shader_parameter_moves_shadows(const StringName &p_name, const GlobalShaderUniforms::Variable &p_variable);
 	void _global_shader_uniform_store_in_buffer(int32_t p_index, RSE::GlobalShaderParameterType p_type, const Variant &p_value);
 	void _global_shader_uniform_mark_buffer_dirty(int32_t p_index, int32_t p_elements);
 
@@ -446,6 +449,7 @@ public:
 
 	virtual void global_shader_parameter_set(const StringName &p_name, const Variant &p_value) override;
 	virtual void global_shader_parameter_set_override(const StringName &p_name, const Variant &p_value) override;
+	virtual uint64_t global_shader_parameters_get_shadow_version() const override { return global_shader_uniforms.shadow_version; }
 	virtual Variant global_shader_parameter_get(const StringName &p_name) const override;
 	virtual RSE::GlobalShaderParameterType global_shader_parameter_get_type(const StringName &p_name) const override;
 	RSE::GlobalShaderParameterType global_shader_parameter_get_type_internal(const StringName &p_name) const;

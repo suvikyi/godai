@@ -2577,6 +2577,9 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 					reason = "light_angle";
 				}
 			}
+			if (reason == nullptr && cc.globals_version != RSG::material_storage->global_shader_parameters_get_shadow_version() && directional_shadow_cache_frame.frame_id >= cc.last_render_frame + DIRECTIONAL_SHADOW_CACHE_GLOBALS_FRAMES) {
+				reason = "globals";
+			}
 			if (reason == nullptr) {
 				uint32_t caster_count = 0;
 				uint64_t caster_hash = _directional_shadow_caster_hash(p_instance->scenario, cc.frustum, cull.shadows[p_shadow_index].caster_mask, directional_shadow_cache_frame.visible_layers, &caster_count);
@@ -2888,6 +2891,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				cache_cascade->light_transform = Transform3D(light_transform.basis, Vector3());
 				cache_cascade->settings_hash = cache_settings_hash;
 				cache_cascade->last_render_frame = directional_shadow_cache_frame.frame_id;
+				cache_cascade->globals_version = RSG::material_storage->global_shader_parameters_get_shadow_version();
 				uint32_t caster_count = 0;
 				cache_cascade->content_hash = _directional_shadow_caster_hash(p_instance->scenario, culling_frustum, cull.shadows[p_shadow_index].caster_mask, directional_shadow_cache_frame.visible_layers, &caster_count);
 				cache_cascade->content_count = caster_count;

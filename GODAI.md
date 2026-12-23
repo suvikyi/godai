@@ -42,6 +42,16 @@ Nothing right now.
   rounds differently from stock's moving depth origin. The game grows its
   culled caster volumes by the cache margin when the setting is on.
 
+- **Global shader parameters no longer touch every instance** (2026-12-23). The
+  cascade cache had each change of a global that a caster's vertex or cut-out
+  code reads notify every instance with such a material. A game that sets a few
+  each frame (wind, trodden ground, what the camera sees through) paid for it on
+  the CPU, cache on or off: 7.5 ms a frame with 13,000 MultiMesh instances, 0.01
+  on stock. Now the change is only counted, and far cascades that are otherwise
+  still good follow it 15 frames apart
+  (`DIRECTIONAL_SHADOW_CACHE_GLOBALS_FRAMES`). The environment test went from
+  47-95 to 105-152 fps. A material's own parameters still notify.
+
 ## Possible
 
 - **Find out why "Setup Sky" got cheaper.** The engine comparison shows the

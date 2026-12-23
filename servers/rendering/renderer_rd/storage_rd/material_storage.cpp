@@ -1892,6 +1892,31 @@ Vector<StringName> MaterialStorage::global_shader_parameter_get_list() const {
 	return names;
 }
 
+void MaterialStorage::_global_shader_parameter_moves_shadows(const StringName &p_name, const GlobalShaderUniforms::Variable &p_variable) {
+	// Games set some of these every frame (wind, the time of day), so this must
+	// not reach the instances: it only counts, and cached shadow cascades look at
+	// the count when they are due.
+	const auto reads_it = [&](const RID &p_material) {
+		const Material *material = material_owner.get_or_null(p_material);
+		return material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name);
+	};
+	if (p_variable.buffer_index >= 0) {
+		for (const RID &E : global_shader_uniforms.materials_using_buffer) {
+			if (reads_it(E)) {
+				global_shader_uniforms.shadow_version++;
+				return;
+			}
+		}
+	} else {
+		for (const RID &E : p_variable.texture_materials) {
+			if (reads_it(E)) {
+				global_shader_uniforms.shadow_version++;
+				return;
+			}
+		}
+	}
+}
+
 void MaterialStorage::global_shader_parameter_set(const StringName &p_name, const Variant &p_value) {
 	ERR_FAIL_COND(!global_shader_uniforms.variables.has(p_name));
 	GlobalShaderUniforms::Variable &gv = global_shader_uniforms.variables[p_name];
@@ -1915,21 +1940,7 @@ void MaterialStorage::global_shader_parameter_set(const StringName &p_name, cons
 			}
 		}
 		if (changed) {
-			if (gv.buffer_index >= 0) {
-				for (const RID &E : global_shader_uniforms.materials_using_buffer) {
-					Material *material = material_owner.get_or_null(E);
-					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
-						material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
-					}
-				}
-			} else {
-				for (const RID &E : gv.texture_materials) {
-					Material *material = material_owner.get_or_null(E);
-					if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
-						material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
-					}
-				}
-			}
+			_global_shader_parameter_moves_shadows(p_name, gv);
 		}
 	}
 }
@@ -1967,21 +1978,7 @@ void MaterialStorage::global_shader_parameter_set_override(const StringName &p_n
 		}
 	}
 	if (changed) {
-		if (gv.buffer_index >= 0) {
-			for (const RID &E : global_shader_uniforms.materials_using_buffer) {
-				Material *material = material_owner.get_or_null(E);
-				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
-					material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
-				}
-			}
-		} else {
-			for (const RID &E : gv.texture_materials) {
-				Material *material = material_owner.get_or_null(E);
-				if (material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name)) {
-					material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
-				}
-			}
-		}
+		_global_shader_parameter_moves_shadows(p_name, gv);
 	}
 }
 

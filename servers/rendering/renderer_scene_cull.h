@@ -716,6 +716,7 @@ public:
 		uint64_t content_hash = 0;
 		uint32_t content_count = 0;
 		uint64_t settings_hash = 0;
+		uint64_t globals_version = 0;
 		uint64_t last_render_frame = 0;
 		Transform3D light_transform; // Light basis used to render/sample this cascade.
 	};
@@ -1136,6 +1137,8 @@ public:
 		uint64_t frame_id = 0;
 	};
 	DirectionalShadowCacheFrame directional_shadow_cache_frame;
+	// Global shader parameters may change every frame, as wind does; far cascades follow this many frames apart.
+	static constexpr uint64_t DIRECTIONAL_SHADOW_CACHE_GLOBALS_FRAMES = 15;
 	uint64_t directional_shadow_cache_frame_counter = 0;
 	uint64_t directional_shadow_cache_soft_render_frame = 0;
 	bool directional_shadow_cache_soft_render_used = false;

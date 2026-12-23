@@ -45,6 +45,8 @@ public:
 
 	virtual void global_shader_parameter_set(const StringName &p_name, const Variant &p_value) = 0;
 	virtual void global_shader_parameter_set_override(const StringName &p_name, const Variant &p_value) = 0;
+	// Counts the changes of global parameters that shadow casters' shaders read.
+	virtual uint64_t global_shader_parameters_get_shadow_version() const { return 0; }
 	virtual Variant global_shader_parameter_get(const StringName &p_name) const = 0;
 	virtual RSE::GlobalShaderParameterType global_shader_parameter_get_type(const StringName &p_name) const = 0;
 
