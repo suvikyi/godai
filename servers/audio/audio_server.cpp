@@ -225,10 +225,15 @@ void AudioServer::_mix_step() {
 		}
 
 		// Get the bus details for this playback. This contains information about which buses the playback is assigned to and the volume of the playback on each bus.
-		AudioStreamPlaybackBusDetails *bus_details_ptr = playback->bus_details.load();
-		ERR_FAIL_NULL(bus_details_ptr);
-		// Make a copy of the bus details so we can modify it without worrying about other threads.
-		AudioStreamPlaybackBusDetails bus_details = *bus_details_ptr;
+		// Announce the read before loading the pointer so _cleanup_lists() cannot free it while we copy.
+		AudioStreamPlaybackBusDetails bus_details;
+		{
+			BusDetailsReadGuard read_guard(bus_details_readers);
+			AudioStreamPlaybackBusDetails *bus_details_ptr = playback->bus_details.load(std::memory_order_seq_cst);
+			ERR_FAIL_NULL(bus_details_ptr);
+			// Make a copy of the bus details so we can modify it without worrying about other threads.
+			bus_details = *bus_details_ptr;
+		}
 
 		// Mix to any active buses.
 		for (int idx = 0; idx < AuSC::MAX_BUSES_PER_PLAYBACK; idx++) {
@@ -538,8 +543,12 @@ void AudioServer::_delete_stream_playback_list_node(AudioStreamPlaybackListNode 
 
 	// Remove the playback from the list, registering a destructor to be run on the main thread.
 	playback_list.erase(p_playback_node, [](AudioStreamPlaybackListNode *p) {
-		delete p->prev_bus_details;
-		delete p->bus_details.load();
+		if (p->prev_bus_details) {
+			memdelete(p->prev_bus_details);
+		}
+		if (AudioStreamPlaybackBusDetails *bd = p->bus_details.load()) {
+			memdelete(bd);
+		}
 		p->stream_playback.unref();
 		delete p;
 	});
@@ -1057,12 +1066,12 @@ void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, con
 	playback_node->stream_playback = p_playback;
 	playback_node->stream_playback->start(p_start_time);
 
-	AudioStreamPlaybackBusDetails *new_bus_details = new AudioStreamPlaybackBusDetails();
+	AudioStreamPlaybackBusDetails *new_bus_details = memnew(AudioStreamPlaybackBusDetails);
 	int idx = 0;
 	for (KeyValue<StringName, Vector<AudioFrame>> pair : p_bus_volumes) {
 		if (pair.value.size() < channel_count || pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS) {
 			delete playback_node;
-			delete new_bus_details;
+			memdelete(new_bus_details);
 			ERR_FAIL();
 		}
 
@@ -1074,7 +1083,7 @@ void AudioServer::start_playback_stream(Ref<AudioStreamPlayback> p_playback, con
 		idx++;
 	}
 	playback_node->bus_details.store(new_bus_details);
-	playback_node->prev_bus_details = new AudioStreamPlaybackBusDetails();
+	playback_node->prev_bus_details = memnew(AudioStreamPlaybackBusDetails);
 
 	playback_node->pitch_scale.set(p_pitch_scale);
 	playback_node->highshelf_gain.set(p_highshelf_gain);
@@ -1150,7 +1159,7 @@ void AudioServer::set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_pla
 	if (!playback_node) {
 		return;
 	}
-	AudioStreamPlaybackBusDetails *old_bus_details, *new_bus_details = new AudioStreamPlaybackBusDetails();
+	AudioStreamPlaybackBusDetails *old_bus_details, *new_bus_details = memnew(AudioStreamPlaybackBusDetails);
 
 	int idx = 0;
 	for (KeyValue<StringName, Vector<AudioFrame>> pair : p_bus_volumes) {
@@ -1158,7 +1167,7 @@ void AudioServer::set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_pla
 			break;
 		}
 		if (pair.value.size() < channel_count || pair.value.size() != AuSC::MAX_CHANNELS_PER_BUS) {
-			delete new_bus_details;
+			memdelete(new_bus_details);
 			ERR_FAIL();
 		}
 
@@ -1171,10 +1180,17 @@ void AudioServer::set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_pla
 	}
 
 	do {
-		old_bus_details = playback_node->bus_details.load();
-	} while (!playback_node->bus_details.compare_exchange_strong(old_bus_details, new_bus_details));
+		old_bus_details = playback_node->bus_details.load(std::memory_order_seq_cst);
+	} while (!playback_node->bus_details.compare_exchange_strong(old_bus_details, new_bus_details, std::memory_order_seq_cst));
 
-	bus_details_graveyard.insert(old_bus_details);
+	if (old_bus_details) {
+		RetiredBusDetails *retired = memnew(RetiredBusDetails);
+		retired->details = old_bus_details;
+		RetiredBusDetails *head = bus_details_graveyard.load(std::memory_order_relaxed);
+		do {
+			retired->next = head;
+		} while (!bus_details_graveyard.compare_exchange_weak(head, retired, std::memory_order_seq_cst, std::memory_order_relaxed));
+	}
 }
 
 void AudioServer::set_playback_all_bus_volumes_linear(Ref<AudioStreamPlayback> p_playback, Vector<AudioFrame> p_volumes) {
@@ -1187,9 +1203,14 @@ void AudioServer::set_playback_all_bus_volumes_linear(Ref<AudioStreamPlayback> p
 	if (!playback_node) {
 		return;
 	}
-	for (int bus_idx = 0; bus_idx < AuSC::MAX_BUSES_PER_PLAYBACK; bus_idx++) {
-		if (playback_node->bus_details.load()->bus_active[bus_idx]) {
-			map[playback_node->bus_details.load()->bus[bus_idx]] = p_volumes;
+	{
+		BusDetailsReadGuard read_guard(bus_details_readers);
+		AudioStreamPlaybackBusDetails *bus_details_ptr = playback_node->bus_details.load(std::memory_order_seq_cst);
+		ERR_FAIL_NULL(bus_details_ptr);
+		for (int bus_idx = 0; bus_idx < AuSC::MAX_BUSES_PER_PLAYBACK; bus_idx++) {
+			if (bus_details_ptr->bus_active[bus_idx]) {
+				map[bus_details_ptr->bus[bus_idx]] = p_volumes;
+			}
 		}
 	}
 
@@ -1457,15 +1478,30 @@ void AudioServer::_cleanup_lists() {
 	update_callback_list.maybe_cleanup();
 	listener_changed_callback_list.maybe_cleanup();
 	playback_list.maybe_cleanup();
-	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard_frame_old) {
-		bus_details_graveyard_frame_old.erase(bus_details, [](AudioStreamPlaybackBusDetails *d) { delete d; });
+
+	// Detach every bus details block retired before this point before checking
+	// bus_details_readers. Any reader that starts after the check below will
+	// observe a newer pointer swapped in before the detach and cannot read these blocks.
+	RetiredBusDetails *newly_retired = bus_details_graveyard.exchange(nullptr, std::memory_order_seq_cst);
+	if (newly_retired) {
+		RetiredBusDetails *tail = newly_retired;
+		while (tail->next) {
+			tail = tail->next;
+		}
+		tail->next = bus_details_pending_free;
+		bus_details_pending_free = newly_retired;
 	}
-	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard) {
-		bus_details_graveyard_frame_old.insert(bus_details);
-		bus_details_graveyard.erase(bus_details);
+
+	if (bus_details_pending_free && bus_details_readers.load(std::memory_order_seq_cst) == 0) {
+		RetiredBusDetails *cursor = bus_details_pending_free;
+		bus_details_pending_free = nullptr;
+		while (cursor) {
+			RetiredBusDetails *next = cursor->next;
+			memdelete(cursor->details);
+			memdelete(cursor);
+			cursor = next;
+		}
 	}
-	bus_details_graveyard.maybe_cleanup();
-	bus_details_graveyard_frame_old.maybe_cleanup();
 }
 
 void AudioServer::load_default_bus_layout() {
@@ -1981,6 +2017,11 @@ AudioServer::~AudioServer() {
 	// Cleanup resources while we still have an active AudioServer singleton,
 	// for resources that depend on the singleton still existing.
 	_cleanup_lists();
+#ifdef DEBUG_ENABLED
+	if (bus_details_pending_free != nullptr) {
+		ERR_PRINT("AudioServer destroyed while bus details are still being read. Memory will be leaked.");
+	}
+#endif
 
 	singleton = nullptr;
 }

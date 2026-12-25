@@ -159,9 +159,34 @@ private:
 		AudioFrame lookahead[AuSC::LOOKAHEAD_BUFFER_SIZE];
 	};
 
+	struct RetiredBusDetails {
+		AudioStreamPlaybackBusDetails *details = nullptr;
+		RetiredBusDetails *next = nullptr;
+	};
+
+	struct BusDetailsReadGuard {
+		std::atomic<uint32_t> &readers;
+
+		_FORCE_INLINE_ explicit BusDetailsReadGuard(std::atomic<uint32_t> &p_readers) :
+				readers(p_readers) {
+			readers.fetch_add(1, std::memory_order_seq_cst);
+		}
+		_FORCE_INLINE_ ~BusDetailsReadGuard() {
+			readers.fetch_sub(1, std::memory_order_seq_cst);
+		}
+
+		BusDetailsReadGuard(const BusDetailsReadGuard &) = delete;
+		BusDetailsReadGuard &operator=(const BusDetailsReadGuard &) = delete;
+	};
+
 	SafeList<AudioStreamPlaybackListNode *> playback_list;
 	SafeNumeric<int32_t> playback_stream_count;
-	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard;
+	// Lock-free stack of bus details retired by set_playback_bus_volumes_linear().
+	std::atomic<RetiredBusDetails *> bus_details_graveyard = nullptr;
+	// Main-thread-only list of retired bus details waiting until no reader is copying playback->bus_details.
+	RetiredBusDetails *bus_details_pending_free = nullptr;
+	// Count of threads currently between loading playback->bus_details and finishing their copy.
+	std::atomic<uint32_t> bus_details_readers = 0;
 	uint64_t playback_stream_idle_since_msec = 0;
 	bool output_driver_sleeping = false;
 	void _delete_stream_playback(Ref<AudioStreamPlayback> p_playback);
@@ -169,9 +194,6 @@ private:
 	void _set_output_driver_sleep(bool p_enable);
 
 	void _cleanup_lists();
-
-	// TODO document if this is necessary.
-	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard_frame_old;
 
 	Vector<Vector<AudioFrame>> temp_buffer; //temp_buffer for each level
 	Vector<AudioFrame> mix_buffer;
