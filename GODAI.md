@@ -52,6 +52,19 @@ Nothing right now.
   (`DIRECTIONAL_SHADOW_CACHE_GLOBALS_FRAMES`). The environment test went from
   47-95 to 105-152 fps. A material's own parameters still notify.
 
+- **Fix audio mixer use-after-free on playback bus details** (2026-12-25).
+  `AudioServer::_mix_step()` loaded `playback->bus_details` and copied the
+  struct while `_cleanup_lists()` freed retired blocks after two frames without
+  checking whether the audio thread was still reading them (upstream issue
+  #124217). The mixer now announces its read with an atomic counter
+  (`BusDetailsReadGuard`) across the load and copy (no locks or allocations on
+  the audio thread), and `_cleanup_lists()` detaches newly retired blocks before
+  checking that no reader is active before freeing them. Also fixed
+  `SafeList::begin()` to increment `active_iterator_count` before loading
+  `head`, closing a separate use-after-free window with `maybe_cleanup()`.
+  Covered by C++ concurrency tests in `tests/servers/test_audio_server.cpp` and
+  `tests/core/templates/test_safe_list.cpp`.
+
 ## Possible
 
 - **Find out why "Setup Sky" got cheaper.** The engine comparison shows the
