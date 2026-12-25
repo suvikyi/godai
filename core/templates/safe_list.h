@@ -75,6 +75,14 @@ public:
 		SafeListNode *cursor = nullptr;
 		SafeList *list = nullptr;
 
+		// Increment active_iterator_count before loading head so maybe_cleanup()
+		// cannot free the head node between the load and the increment.
+		explicit Iterator(SafeList *p_list) :
+				list(p_list) {
+			list->active_iterator_count.fetch_add(1, std::memory_order_seq_cst);
+			cursor = list->head.load(std::memory_order_seq_cst);
+		}
+
 		Iterator(SafeListNode *p_cursor, SafeList *p_list) :
 				cursor(p_cursor), list(p_list) {
 			list->active_iterator_count++;
@@ -192,7 +200,7 @@ public:
 	}
 
 	Iterator begin() {
-		return Iterator(head.load(), this);
+		return Iterator(this);
 	}
 
 	Iterator end() {
