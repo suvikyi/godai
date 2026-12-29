@@ -1589,6 +1589,17 @@ float RendererSceneRenderRD::screen_space_roughness_limiter_get_limit() const {
 	return screen_space_roughness_limiter_limit;
 }
 
+void RendererSceneRenderRD::diffuse_tones_set(int p_tones, float p_softness, const Color &p_shade_color, float p_shade_tint) {
+	diffuse_tone_count = p_tones <= 1 ? 0 : CLAMP(p_tones, 2, 16);
+	diffuse_tone_softness = CLAMP(p_softness, 0.0f, 1.0f);
+	diffuse_tone_shade_color = Color(
+			CLAMP(p_shade_color.r, 0.0f, 1.0f),
+			CLAMP(p_shade_color.g, 0.0f, 1.0f),
+			CLAMP(p_shade_color.b, 0.0f, 1.0f),
+			1.0f);
+	diffuse_tone_shade_tint = CLAMP(p_shade_tint, 0.0f, 1.0f);
+}
+
 TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
 	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, TypedArray<Image>(), "Image width must be greater than 0.");
 	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, TypedArray<Image>(), "Image height must be greater than 0.");

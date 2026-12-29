@@ -185,6 +185,9 @@ private:
 		float IBL_exposure_normalization; // Adjusts for baked exposure.
 		uint32_t camera_visible_layers;
 		float pass_alpha_multiplier;
+
+		float diffuse_tone_params[4]; // x: count (0 or >= 2), y: softness [0..1], z: shade_tint [0..1], w: pad
+		float diffuse_tone_shade[4]; // rgb: linear shade color, a: pad
 	};
 
 	struct UBODATA {

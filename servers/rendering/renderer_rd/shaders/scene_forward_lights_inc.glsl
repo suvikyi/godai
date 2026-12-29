@@ -98,7 +98,28 @@ hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 	return clamp(f0 * (f0 * (half(0.941892) - half(0.263008) * f0) + half(0.346479)) - half(0.0285998), half(0.0), half(1.0));
 }
 
-void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is_directional, half attenuation, hvec3 f0, half roughness, half metallic, half specular_amount, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
+half diffuse_tone_quantize(half v, half count, half softness, half aa) {
+	// Thresholds at t_i = (i + 0.35) / (count - 0.3) for i = 0..count-2:
+	//   2 tones: [0.206]
+	//   3 tones: [0.130, 0.500]
+	//   4 tones: [0.095, 0.365, 0.635]
+	// Anchors the terminator near the lit hemisphere edge (matching cel pilots) while
+	// hiding grazing self-shadow acne and keeping adjacent smoothstep bands disjoint.
+	half inv_span = half(1.0) / (count - half(0.3));
+	half hw = max(softness * half(0.5) * inv_span, aa);
+	half steps = count - half(1.0);
+	half sum = half(0.0);
+	int n = int(count + half(0.5)) - 1;
+	for (int i = 0; i < n; i++) {
+		half t = (half(i) + half(0.35)) * inv_span;
+		half lo = max(half(0.0), t - hw);
+		half hi = min(half(1.0), t + hw);
+		sum += smoothstep(lo, max(hi, lo + half(1e-4)), v);
+	}
+	return sum / steps;
+}
+
+void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is_directional, half spatial_attenuation, half shadow, half tone_aa, hvec3 f0, half roughness, half metallic, half specular_amount, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
 #endif
@@ -118,6 +139,7 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		hvec3 B, hvec3 T, half anisotropy,
 #endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light) {
+	half attenuation = spatial_attenuation * shadow;
 #if defined(LIGHT_CODE_USED)
 	// Light is written by the user shader.
 	mat4 inv_view_matrix = transpose(mat4(scene_data_block.data.inv_view_matrix[0],
@@ -241,7 +263,21 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 			diffuse_brdf_NL = cNdotL * half(1.0 / M_PI);
 #endif
 
-			diffuse_light += light_color * diffuse_brdf_NL * attenuation * cc_attenuation;
+#if !defined(DIFFUSE_TOON)
+			if (scene_data_block.data.diffuse_tone_params.x >= 1.5) {
+				half diffuse_factor = clamp(diffuse_brdf_NL * half(M_PI), half(0.0), half(1.0));
+				half softness = half(scene_data_block.data.diffuse_tone_params.y);
+				// Local lamps sit close to walls/ceilings where N.L drops steeply over short distances;
+				// softening their tone edges avoids harsh grazing rings and normal-map contour acne while
+				// keeping 3D terminators and cast shadows clearly cel-toned.
+				half eff_softness = is_directional ? softness : mix(softness, half(1.0), half(0.55));
+				half toned = diffuse_tone_quantize(diffuse_factor * shadow, half(scene_data_block.data.diffuse_tone_params.x), eff_softness, tone_aa);
+				diffuse_light += light_color * (toned * half(1.0 / M_PI)) * spatial_attenuation * cc_attenuation;
+			} else
+#endif
+			{
+				diffuse_light += light_color * diffuse_brdf_NL * attenuation * cc_attenuation;
+			}
 
 #if defined(LIGHT_BACKLIGHT_USED)
 			diffuse_light += light_color * (hvec3(1.0 / M_PI) - diffuse_brdf_NL) * backlight * attenuation;
@@ -319,7 +355,10 @@ half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec
 	}
 
 	mat2 disk_rotation;
-	{
+	if (scene_data_block.data.diffuse_tone_params.x >= 1.5) {
+		// Fixed Poisson disk avoids per-pixel IGN stipple noise being amplified across crisp tone edges.
+		disk_rotation = mat2(vec2(1.0, 0.0), vec2(0.0, 1.0));
+	} else {
 		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
@@ -346,7 +385,10 @@ half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, flo
 	}
 
 	mat2 disk_rotation;
-	{
+	if (scene_data_block.data.diffuse_tone_params.x >= 1.5) {
+		// Fixed Poisson disk avoids per-pixel IGN stipple noise being amplified across crisp tone edges.
+		disk_rotation = mat2(vec2(1.0, 0.0), vec2(0.0, 1.0));
+	} else {
 		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
@@ -372,7 +414,10 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 	}
 
 	mat2 disk_rotation;
-	{
+	if (scene_data_block.data.diffuse_tone_params.x >= 1.5) {
+		// Fixed Poisson disk avoids per-pixel IGN stipple noise being amplified across crisp tone edges.
+		disk_rotation = mat2(vec2(1.0, 0.0), vec2(0.0, 1.0));
+	} else {
 		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
@@ -413,7 +458,10 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 	float blocker_average = 0.0;
 
 	mat2 disk_rotation;
-	{
+	if (scene_data_block.data.diffuse_tone_params.x >= 1.5) {
+		// Fixed Poisson disk avoids per-pixel IGN stipple noise being amplified across crisp tone edges.
+		disk_rotation = mat2(vec2(1.0, 0.0), vec2(0.0, 1.0));
+	} else {
 		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
@@ -463,7 +511,7 @@ half get_omni_attenuation(float distance, float inv_range, float decay) {
 	return half(nd * pow(max(distance, 0.0001), -decay));
 }
 
-void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
+void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation, half tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
 #endif
@@ -729,7 +777,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	}
 
 	vec3 light_rel_vec_norm = light_rel_vec / light_length;
-	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, omni_attenuation * shadow, f0, roughness, metallic, half(omni_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
+	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, omni_attenuation, shadow, max(tone_aa, half(0.008)), f0, roughness, metallic, half(omni_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
 #endif
@@ -764,7 +812,7 @@ vec2 normal_to_panorama(vec3 n) {
 	return panorama_coords;
 }
 
-void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
+void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation, half tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
 #endif
@@ -931,7 +979,7 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		}
 	}
 
-	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, spot_attenuation * shadow, f0, roughness, metallic, half(spot_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
+	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, spot_attenuation, shadow, max(tone_aa, half(0.008)), f0, roughness, metallic, half(spot_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
 #endif
@@ -955,7 +1003,7 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 }
 
 // implementation of area lights with Linearly Transformed Cosines (LTC): https://eheitzresearch.wordpress.com/415-2/
-void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
+void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3 vertex_ddx, vec3 vertex_ddy, hvec3 f0, half roughness, half metallic, float taa_frame_count, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation, half tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
 #endif
@@ -1122,6 +1170,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		}
 	}
 #endif
+	half light_attenuation_ltc_noshadow = light_attenuation_ltc;
 	light_attenuation_ltc = light_attenuation_ltc * shadow;
 	half light_attenuation = light_attenuation_raw * shadow;
 	hvec3 color = hvec3(area_lights.data[idx].color);
@@ -1279,7 +1328,21 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		half diffuse_brdf_NL = smoothstep(-roughness, max(roughness, half(0.01)), NdotL) * half(1.0 / M_PI);
 		diffuse_light += diffuse_brdf_NL * isotropic_light_color * color * area * light_attenuation * cc_attenuation;
 #else
-		diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation;
+#if !defined(LIGHT_CODE_USED)
+		if (scene_data_block.data.diffuse_tone_params.x >= 1.5) {
+#if !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_RIM_USED) && !defined(SPECULAR_TOON)
+			float solid_angle = quad_solid_angle(points);
+#endif
+			half max_ltc = half(max(solid_angle * (1.0 / M_PI), 1e-4));
+			half area_facing = clamp(half(ltc_diffuse) / max_ltc, half(0.0), half(1.0));
+			half eff_softness = mix(half(scene_data_block.data.diffuse_tone_params.y), half(1.0), half(0.55));
+			half toned = diffuse_tone_quantize(area_facing * shadow, half(scene_data_block.data.diffuse_tone_params.x), eff_softness, max(tone_aa, half(0.008)));
+			diffuse_light += (toned * max_ltc) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc_noshadow * cc_attenuation;
+		} else
+#endif
+		{
+			diffuse_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * color * light_attenuation_ltc * cc_attenuation;
+		}
 #endif // DIFFUSE_TOON
 
 #if defined(LIGHT_BACKLIGHT_USED)

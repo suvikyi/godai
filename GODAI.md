@@ -20,6 +20,23 @@ Nothing right now.
 
 ## Done
 
+- **Global diffuse light toning and coloured shade** (2026-12-29).
+  Added `RenderingServer.diffuse_tones_set(tones, softness, shade_color, shade_tint)`
+  wired into `SceneData` UBO (`diffuse_tone_params`, `diffuse_tone_shade`) and
+  applied in Forward+ (and Forward Mobile) built-in diffuse lighting
+  (`servers/rendering/renderer_rd/shaders/scene_forward_lights_inc.glsl`,
+  `scene_forward_clustered.glsl`, `scene_forward_mobile.glsl`). Quantizes
+  `diffuse_factor * shadow` into 2, 3, 4 (or up to 16) flat tones (`0` = stock)
+  with screen-space normal/shadow derivative AA and fixed-disk PCF sampling when
+  active so soft shadows have no stipple noise or camera-motion crawling. Local
+  lamps (omni, spot, area) keep distance and cone attenuation smooth outside
+  quantization and soften tone edges to avoid grazing ceiling/wall rings.
+  Specular, reflections, and custom `light()` shaders are untouched; shade colour
+  multiplicatively tints `ambient_light` on the unlit side so dark rooms never
+  glow. On an RX 7600 (RADV), switching from `0` to `3` tones (`shade_tint = 0.45`)
+  added `+0.047 ms` in `military_base_test` (5.946 to 5.993 ms median) and
+  `+0.044 ms` in `flight_test` (3.049 to 3.093 ms median).
+
 - **Branding as Godai.** Product name, `--version`, binary name
   (`godai.linuxbsd.editor.x86_64`), Linux desktop files, and the lead's komainu
   logo in the window, splash, About, project manager and editor icons; its SVG

@@ -156,6 +156,12 @@ private:
 	float screen_space_roughness_limiter_amount = 0.25;
 	float screen_space_roughness_limiter_limit = 0.18;
 
+	/* Diffuse tones (Godai) */
+	int diffuse_tone_count = 0;
+	float diffuse_tone_softness = 0.15;
+	Color diffuse_tone_shade_color = Color(0.62, 0.66, 0.82);
+	float diffuse_tone_shade_tint = 0.0;
+
 	/* Light data */
 
 	uint64_t scene_pass = 0;
@@ -266,6 +272,12 @@ public:
 	virtual bool screen_space_roughness_limiter_is_active() const override;
 	virtual float screen_space_roughness_limiter_get_amount() const;
 	virtual float screen_space_roughness_limiter_get_limit() const;
+
+	virtual void diffuse_tones_set(int p_tones, float p_softness, const Color &p_shade_color, float p_shade_tint) override;
+	int diffuse_tones_get_count() const { return diffuse_tone_count; }
+	float diffuse_tones_get_softness() const { return diffuse_tone_softness; }
+	Color diffuse_tones_get_shade_color() const { return diffuse_tone_shade_color; }
+	float diffuse_tones_get_shade_tint() const { return diffuse_tone_shade_tint; }
 
 	virtual void positional_soft_shadow_filter_set_quality(RSE::ShadowQuality p_quality) override;
 	virtual void directional_soft_shadow_filter_set_quality(RSE::ShadowQuality p_quality) override;

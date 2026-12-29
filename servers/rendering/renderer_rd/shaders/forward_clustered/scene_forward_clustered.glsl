@@ -1681,6 +1681,7 @@ void fragment_shader(in SceneData scene_data) {
 	vec3 indirect_specular_light = vec3(0.0, 0.0, 0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+	float ambient_irradiance_lum = 0.0;
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
 	emission *= scene_data.emissive_exposure_normalization;
@@ -1904,7 +1905,7 @@ void fragment_shader(in SceneData scene_data) {
 						float directionality = clamp(l1_len / l0_luminance, 0.0, 1.0);
 						float specular_intensity = directionality * lightmaps.data[ofs].normal_xform_and_specular_intensity[0][3] * 2.0;
 
-						light_compute(normal, L_view, view, 0.0, specular_light_color, true, 1.0, f0, roughness, metallic, specular_intensity, albedo, alpha, screen_uv, energy_compensation,
+						light_compute(normal, L_view, view, 0.0, specular_light_color, true, 1.0, 1.0, 0.0, f0, roughness, metallic, specular_intensity, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 								backlight,
 #endif
@@ -2206,6 +2207,11 @@ void fragment_shader(in SceneData scene_data) {
 
 	//finalize ambient light here
 	{
+#if !defined(LIGHT_CODE_USED)
+		if (scene_data.diffuse_tone_params.z > 0.0) {
+			ambient_irradiance_lum = dot(ambient_light, vec3(0.2126, 0.7152, 0.0722));
+		}
+#endif
 #ifdef MULTI_BOUNCE_OCCLUSION_ENABLED
 		// Apply multi-bounce ambient-occlusion approximation to ambient light:
 		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf#page=78
@@ -2364,6 +2370,17 @@ void fragment_shader(in SceneData scene_data) {
 
 // LIGHTING
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+
+#ifndef USE_VERTEX_LIGHTING
+	float tone_aa = 0.0;
+#if !defined(LIGHT_CODE_USED)
+	if (scene_data.diffuse_tone_params.x >= 1.5) {
+		vec3 tone_dndu = dFdx(normal);
+		vec3 tone_dndv = dFdy(normal);
+		tone_aa = clamp(sqrt(dot(tone_dndu, tone_dndu) + dot(tone_dndv, tone_dndv)) * 0.5, 0.002, 0.03);
+	}
+#endif
+#endif
 
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += diffuse_light_interp.rgb;
@@ -2755,13 +2772,20 @@ void fragment_shader(in SceneData scene_data) {
 
 			float size_A = sc_use_directional_soft_shadows() ? directional_lights.data[i].size : 0.0;
 
+			float dir_tone_aa = tone_aa;
+#if !defined(LIGHT_CODE_USED)
+			if (scene_data.diffuse_tone_params.x >= 1.5) {
+				dir_tone_aa = max(dir_tone_aa, clamp(fwidth(shadow) * 0.5, 0.0, 0.04));
+			}
+#endif
+
 			light_compute(normal, directional_lights.data[i].direction, normalize(view), size_A,
 #ifndef DEBUG_DRAW_PSSM_SPLITS
 					directional_lights.data[i].color * directional_lights.data[i].energy,
 #else
 					directional_lights.data[i].color * directional_lights.data[i].energy * tint,
 #endif
-					true, shadow, f0, roughness, metallic, directional_lights.data[i].specular, albedo, alpha, screen_uv, energy_compensation,
+					true, 1.0, shadow, dir_tone_aa, f0, roughness, metallic, directional_lights.data[i].specular, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 					backlight,
 #endif
@@ -2825,7 +2849,7 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
-				light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
+				light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation, tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
 #endif
@@ -2886,7 +2910,7 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
-				light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
+				light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation, tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
 #endif
@@ -2947,7 +2971,7 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
-				light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
+				light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation, tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
 #endif
@@ -3136,6 +3160,15 @@ void fragment_shader(in SceneData scene_data) {
 
 //nothing happens, so a tree-ssa optimizer will result in no fragment shader :)
 #else
+
+#if !defined(MODE_UNSHADED) && !defined(LIGHT_CODE_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+	if (scene_data.diffuse_tone_params.z > 0.0) {
+		float direct_lum = dot(diffuse_light * ao, vec3(0.2126, 0.7152, 0.0722));
+		float lit_factor = clamp(direct_lum / max(ambient_irradiance_lum * 0.75, 0.05), 0.0, 1.0);
+		float shade_mask = (1.0 - lit_factor) * scene_data.diffuse_tone_params.z;
+		ambient_light *= mix(vec3(1.0), scene_data.diffuse_tone_shade.rgb, shade_mask);
+	}
+#endif
 
 	// multiply by albedo
 	diffuse_light *= albedo; // ambient must be multiplied by albedo at the end

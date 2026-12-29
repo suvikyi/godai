@@ -1582,6 +1582,7 @@ void main() {
 	hvec3 direct_specular_light = hvec3(0.0);
 	hvec3 diffuse_light = hvec3(0.0);
 	hvec3 ambient_light = hvec3(0.0);
+	float ambient_irradiance_lum = 0.0;
 
 #ifndef MODE_UNSHADED
 	// Used in regular draw pass and when drawing SDFs for SDFGI and materials for VoxelGI.
@@ -1799,7 +1800,7 @@ void main() {
 						float directionality = clamp(l1_len / l0_luminance, 0.0, 1.0);
 						float specular_intensity = directionality * lightmaps.data[ofs].normal_xform_and_specular_intensity[0][3] * 2.0;
 
-						light_compute(normal, hvec3(L_view_highp), view, saturateHalf(0.0), specular_light_color, true, half(1.0), f0, roughness, metallic, half(specular_intensity), albedo, alpha,
+						light_compute(normal, hvec3(L_view_highp), view, saturateHalf(0.0), specular_light_color, true, half(1.0), half(1.0), half(0.0), f0, roughness, metallic, half(specular_intensity), albedo, alpha,
 								screen_uv, hvec3(1.0),
 #ifdef LIGHT_BACKLIGHT_USED
 								backlight,
@@ -1911,6 +1912,11 @@ void main() {
 	} //Reflection probes
 
 	// finalize ambient light here
+#if !defined(LIGHT_CODE_USED)
+	if (scene_data.diffuse_tone_params.z > 0.0) {
+		ambient_irradiance_lum = dot(vec3(ambient_light), vec3(0.2126, 0.7152, 0.0722));
+	}
+#endif
 	ambient_light *= ao;
 #ifndef SPECULAR_OCCLUSION_DISABLED
 #ifdef BENT_NORMAL_MAP_USED
@@ -1991,6 +1997,16 @@ void main() {
 
 // LIGHTING
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+#ifndef USE_VERTEX_LIGHTING
+	half tone_aa = half(0.0);
+#if !defined(LIGHT_CODE_USED)
+	if (scene_data.diffuse_tone_params.x >= 1.5) {
+		vec3 tone_dndu = dFdx(vec3(normal));
+		vec3 tone_dndv = dFdy(vec3(normal));
+		tone_aa = half(clamp(sqrt(dot(tone_dndu, tone_dndu) + dot(tone_dndv, tone_dndv)) * 0.5, 0.002, 0.03));
+	}
+#endif
+#endif
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += hvec3(diffuse_light_interp.rgb);
 	direct_specular_light += hvec3(specular_light_interp.rgb) * f0;
@@ -2204,9 +2220,16 @@ void main() {
 
 			float size_A = sc_use_light_soft_shadows() ? directional_lights.data[i].size : 0.0;
 
+			half dir_tone_aa = tone_aa;
+#if !defined(LIGHT_CODE_USED)
+			if (scene_data.diffuse_tone_params.x >= 1.5) {
+				dir_tone_aa = max(dir_tone_aa, half(clamp(fwidth(float(shadow)) * 0.5, 0.0, 0.04)));
+			}
+#endif
+
 			light_compute(normal, hvec3(directional_lights.data[i].direction), view, saturateHalf(size_A),
 					hvec3(directional_lights.data[i].color * directional_lights.data[i].energy * tint),
-					true, shadow, f0, roughness, metallic, half(directional_lights.data[i].specular), albedo, alpha,
+					true, half(1.0), shadow, dir_tone_aa, f0, roughness, metallic, half(directional_lights.data[i].specular), albedo, alpha,
 					screen_uv, hvec3(1.0),
 #ifdef LIGHT_BACKLIGHT_USED
 					backlight,
@@ -2243,7 +2266,7 @@ void main() {
 			break;
 		}
 
-		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0), tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2275,7 +2298,7 @@ void main() {
 			break;
 		}
 
-		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0), tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2307,7 +2330,7 @@ void main() {
 			break;
 		}
 
-		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0),
+		light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, hvec3(1.0), tone_aa,
 #ifdef LIGHT_BACKLIGHT_USED
 				backlight,
 #endif
@@ -2376,6 +2399,15 @@ void main() {
 #endif // MODE_RENDER_MATERIAL
 
 #else // MODE_RENDER_DEPTH
+
+#if !defined(MODE_UNSHADED) && !defined(LIGHT_CODE_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+	if (scene_data.diffuse_tone_params.z > 0.0) {
+		float direct_lum = dot(vec3(diffuse_light) * float(ao), vec3(0.2126, 0.7152, 0.0722));
+		float lit_factor = clamp(direct_lum / max(ambient_irradiance_lum * 0.75, 0.05), 0.0, 1.0);
+		float shade_mask = (1.0 - lit_factor) * scene_data.diffuse_tone_params.z;
+		ambient_light *= hvec3(mix(vec3(1.0), scene_data.diffuse_tone_shade.rgb, shade_mask));
+	}
+#endif
 
 	// multiply by albedo
 	diffuse_light *= albedo; // ambient must be multiplied by albedo at the end

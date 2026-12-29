@@ -273,6 +273,27 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.roughness_limiter_amount = render_scene_render->screen_space_roughness_limiter_get_amount();
 	ubo.roughness_limiter_limit = render_scene_render->screen_space_roughness_limiter_get_limit();
 
+	if (p_debug_mode == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		ubo.diffuse_tone_params[0] = 0.0f;
+		ubo.diffuse_tone_params[1] = 0.0f;
+		ubo.diffuse_tone_params[2] = 0.0f;
+		ubo.diffuse_tone_params[3] = 0.0f;
+		ubo.diffuse_tone_shade[0] = 1.0f;
+		ubo.diffuse_tone_shade[1] = 1.0f;
+		ubo.diffuse_tone_shade[2] = 1.0f;
+		ubo.diffuse_tone_shade[3] = 1.0f;
+	} else {
+		ubo.diffuse_tone_params[0] = float(render_scene_render->diffuse_tones_get_count());
+		ubo.diffuse_tone_params[1] = render_scene_render->diffuse_tones_get_softness();
+		ubo.diffuse_tone_params[2] = render_scene_render->diffuse_tones_get_shade_tint();
+		ubo.diffuse_tone_params[3] = 0.0f;
+		Color shade_linear = render_scene_render->diffuse_tones_get_shade_color().srgb_to_linear();
+		ubo.diffuse_tone_shade[0] = shade_linear.r;
+		ubo.diffuse_tone_shade[1] = shade_linear.g;
+		ubo.diffuse_tone_shade[2] = shade_linear.b;
+		ubo.diffuse_tone_shade[3] = 1.0f;
+	}
+
 	if (calculate_motion_vectors) {
 		// Q : Should we make a complete copy or should we define a separate UBO with just the components we need?
 		memcpy(&prev_ubo, &ubo, sizeof(UBO));
