@@ -376,9 +376,22 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 		}
 	}
 
-	bool use_stencil = stencil_enabled && p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS;
+	bool use_instance_stencil = !stencil_enabled && p_pipeline_key.stencil_write_ref != 0 && p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS;
+	bool use_stencil = (stencil_enabled || use_instance_stencil) && p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS;
 	depth_stencil_state.enable_stencil = use_stencil;
-	if (use_stencil) {
+	if (use_instance_stencil) {
+		RD::PipelineDepthStencilState::StencilOperationState op;
+		op.fail = RD::STENCIL_OP_KEEP;
+		op.pass = RD::STENCIL_OP_REPLACE;
+		op.depth_fail = RD::STENCIL_OP_KEEP;
+		op.compare = RD::COMPARE_OP_ALWAYS;
+		op.compare_mask = 0;
+		op.write_mask = 255;
+		op.reference = p_pipeline_key.stencil_write_ref;
+
+		depth_stencil_state.front_op = op;
+		depth_stencil_state.back_op = op;
+	} else if (use_stencil) {
 		static const RD::CompareOperator stencil_compare_rd_table[STENCIL_COMPARE_MAX] = {
 			RD::COMPARE_OP_LESS,
 			RD::COMPARE_OP_EQUAL,

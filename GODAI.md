@@ -20,6 +20,27 @@ Nothing right now.
 
 ## Done
 
+- **Per-instance opaque stencil reference on GeometryInstance3D** (2026-12-29).
+  Added `GeometryInstance3D.stencil_reference` (`0..255`, default `0`, wired through
+  `RenderingServer.instance_geometry_set_stencil_reference()` and
+  `RenderGeometryInstance::set_stencil_reference()`) so opaque instances can
+  write a stencil tag in their existing opaque color pass without duplicating
+  shared materials or issuing a second draw call (`scene/3d/visual_instance_3d.*`,
+  `servers/rendering/rendering_server*`, `rendering_method.h`,
+  `renderer_scene_cull.*`, `renderer_geometry_instance.*`,
+  `dummy/rasterizer_scene_dummy.h`, `forward_clustered/*`, `forward_mobile/*`).
+  Only applies to opaque color-pass surfaces whose shader does not declare its
+  own `stencil_mode` (so transparent surfaces like glass stay untouched and
+  character shaders keep their own stencil values), skipped in reflection-probe
+  renders, and sets `used_opaque_stencil` so the depth pre-pass runs cleanly.
+  Used by `LookInk` to mark subjects (`stencil_reference = 1`) for the
+  `THICK_SUBJECTS_FAINT_REST` / `THICK_SUBJECTS_ONLY` screen-space ink pass
+  while keeping shared materials intact for `LookPaint` tile swaps. On an
+  RX 7600 (RADV) in `flight_test`, `THICK_SUBJECTS_FAINT_REST` adds `+0.094 ms`
+  over stock faint ink (external view: 2.672 to 2.766 ms median) and
+  `THICK_SUBJECTS_ONLY` is `-0.055 ms` faster (2.617 ms) via hardware stencil
+  rejection.
+
 - **Global diffuse light toning and coloured shade** (2026-12-29).
   Added `RenderingServer.diffuse_tones_set(tones, softness, shade_color, shade_tint)`
   wired into `SceneData` UBO (`diffuse_tone_params`, `diffuse_tone_shade`) and

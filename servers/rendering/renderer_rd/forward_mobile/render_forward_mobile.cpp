@@ -2386,7 +2386,7 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE) {
 					scene_state.used_depth_texture = true;
 				}
-				if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL) && !force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
+				if (((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL) || surf->owner->stencil_reference != 0) && !force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
 					scene_state.used_opaque_stencil = true;
 				}
 
@@ -2582,6 +2582,7 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 		}
 
 		pipeline_key.primitive_type = surf->primitive;
+		pipeline_key.stencil_write_ref = (p_pass_mode == PASS_MODE_COLOR && !shader->stencil_enabled) ? surf->owner->stencil_reference : 0;
 		RID xforms_uniform_set = surf->owner->transforms_uniform_set;
 
 		switch (p_pass_mode) {

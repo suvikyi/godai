@@ -110,6 +110,10 @@ void RenderGeometryInstanceBase::set_transparency(float p_transparency) {
 	force_alpha = CLAMP(1.0 - p_transparency, 0, 1);
 }
 
+void RenderGeometryInstanceBase::set_stencil_reference(uint32_t p_stencil_reference) {
+	stencil_reference = MIN(p_stencil_reference, 255u);
+}
+
 void RenderGeometryInstanceBase::set_use_baked_light(bool p_enable) {
 	data->use_baked_light = p_enable;
 
