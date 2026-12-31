@@ -32,6 +32,7 @@
 
 #include "core/io/compression.h"
 #include "core/io/file_access.h"
+#include "core/templates/safe_refcount.h"
 
 class FileAccessCompressed : public FileAccess {
 	GDSOFTCLASS(FileAccessCompressed, FileAccess);
@@ -50,7 +51,21 @@ class FileAccessCompressed : public FileAccess {
 		uint64_t offset;
 	};
 
+	struct ParallelDecompressTask {
+		const ReadBlock *blocks = nullptr;
+		const uint8_t *comp_data = nullptr;
+		uint8_t *dst = nullptr;
+		uint64_t first_offset = 0;
+		uint32_t first_block = 0;
+		uint32_t block_size = 0;
+		Compression::Mode cmode = Compression::MODE_ZSTD;
+		SafeFlag failed;
+	};
+
+	static void _parallel_decompress_blocks(void *p_userdata, uint32_t p_index);
+
 	mutable Vector<uint8_t> comp_buffer;
+	mutable Vector<uint8_t> parallel_comp_buffer;
 	uint8_t *read_ptr = nullptr;
 	mutable uint32_t read_block = 0;
 	uint32_t read_block_count = 0;
