@@ -20,6 +20,36 @@ Nothing right now.
 
 ## Done
 
+- **Post-opaque MRT normal-roughness pass, depth-NR front-to-back sort, and `IN_NORMAL_ROUGHNESS_PASS`** (2026-12-31).
+  In Forward+ (`render_forward_clustered.*`, `scene_shader_forward_clustered.*`,
+  `scene_forward_clustered*.glsl`, `effects/resolve.*`, `resolve.glsl`,
+  `shader_types.cpp`, `scene_shader_forward_mobile.cpp`), split normal-roughness
+  consumers into pre-opaque (SSAO, SSIL, SSR, SSCS, VoxelGI, SDFGI, compositor
+  effects, debug normal view) and post-opaque (`hint_normal_roughness_texture`
+  for ink lines). When only post-opaque consumers need normal-roughness, the
+  depth pre-pass stays `PASS_MODE_DEPTH` (depth-only, no fragment shader on
+  opaque geometry) and the opaque color pass emits `normal_roughness` as MRT
+  attachment 3 (`COLOR_PASS_FLAG_NORMAL_ROUGHNESS`, resolved before the
+  transparent pass via depth-aware `Resolve::resolve_normal_roughness()` under
+  MSAA). Also added front-to-back `RENDER_LIST_DEPTH` sorting for pre-opaque
+  depth-NR passes and exposed the `IN_NORMAL_ROUGHNESS_PASS` spatial shader
+  built-in (`false` on Mobile). Verified 0/2,073,600 differing pixels vs stock
+  under MSAA 2× + Ink ON; on RX 7600 in summer `taiga` (`alt=20 m`, 1080p,
+  MSAA 2×, Ink ON), `Render Depth Pre-Pass` fell from 18.60 ms to 1.09 ms
+  (Ink ON overhead +16.44 ms → ~0 ms).
+
+- **Parallel Zstd/compressed block decode in `FileAccessCompressed`** (2026-12-31).
+  In `core/io/file_access_compressed.{h,cpp}`, reads spanning `>= 16` compressed
+  blocks on non-pool threads (`WorkerThreadPool::get_thread_index() == -1`,
+  avoiding group-wait deadlock on pool threads) now bulk-read the contiguous
+  compressed span and decompress full interior blocks in parallel via
+  `WorkerThreadPool::add_native_group_task()` while decoding the tail block on
+  the calling thread; `open_after_magic()` also reads the block-size table in
+  one bulk read. Loading `world/planets/terran_1_98m.res` (471 MB compressed,
+  177k blocks) dropped from 634.4 ms to 249.8 ms median (2.54× faster, identical
+  content hash); 1,092/1,092 roundtrip checks passed across FASTLZ, DEFLATE,
+  ZSTD, and GZIP. Upstream issues #77820, #109408.
+
 - **Per-instance opaque stencil reference on GeometryInstance3D** (2026-12-29).
   Added `GeometryInstance3D.stencil_reference` (`0..255`, default `0`, wired through
   `RenderingServer.instance_geometry_set_stencil_reference()` and
@@ -118,10 +148,6 @@ Nothing right now.
   is in mesh import plus a per-vertex blend in the scene shaders. First record
   a slow flight to see which pops actually show; picture-to-model switches
   (impostors) are a cross-fade problem for the game, not this.
-- **Parallel decode of large compressed resources.** A 219 MB compressed planet
-  decodes 211,774 4 KiB Zstd blocks serially on the main thread; parallel
-  blocks could save an estimated 0.4-0.7 s of 1.0 s. Low priority. Upstream
-  issues #77820, #109408.
 
 ## Tried, not kept
 
