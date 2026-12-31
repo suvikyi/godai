@@ -15,7 +15,9 @@ layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_depth
 layout(set = 0, binding = 0) uniform sampler2DMS source_depth;
 layout(set = 0, binding = 1) uniform sampler2DMS source_normal_roughness;
 
+#ifndef RESOLVE_GI_NORMAL_ROUGHNESS_ONLY
 layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_depth;
+#endif
 layout(rgba8, set = 1, binding = 1) uniform restrict writeonly image2D dest_normal_roughness;
 
 #ifdef VOXEL_GI_RESOLVE
@@ -226,7 +228,9 @@ void main() {
 
 #endif
 
+#ifndef RESOLVE_GI_NORMAL_ROUGHNESS_ONLY
 	imageStore(dest_depth, pos, vec4(best_depth));
+#endif
 	imageStore(dest_normal_roughness, pos, vec4(best_normal_roughness));
 #ifdef VOXEL_GI_RESOLVE
 	imageStore(dest_voxel_gi, pos, uvec4(best_voxel_gi, 0, 0));
