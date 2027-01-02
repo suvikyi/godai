@@ -20,6 +20,24 @@ Nothing right now.
 
 ## Done
 
+- **Upstream 4.9 separate render-thread fixes imported** (2027-01-02).
+  Pulled from Godot master into `godai-4.8`: #125355 (queue
+  `RenderingServer::tick()` and `pre_draw()` to the render thread), #126599
+  (dedicated render thread loop instead of a WorkerThreadPool pump task),
+  #126350 (take `RenderingDevice` ownership back after the render thread
+  exits), #126477 (more culling chunks for better thread balance), #126585
+  (Metal resize crash), #126573 (macOS embedded editor crash), plus #126034's
+  softened warning and `ProjectSettings.xml` experimental-tag removal (its
+  new-project default was intentionally not imported). No fork changes were
+  reverted; `rendering_server_default.*` now matches upstream master.
+  Verified: trial `prthreads` build clean; windowed `--render-thread separate`
+  smoke captures (flight, sector) run, headless planet chunk test passes, and
+  Sidereal's quick suite is 144/150 with the same 6 pre-existing failures on
+  the stock 4.8 binary. Open Sidereal-side Separate blockers found by audit:
+  `LitPen` destructor RD frees on the main thread (reproduced as leaked
+  resources on flight capture exit) and `PlanetMultimeshCuller` async cleanup
+  lifetime.
+
 - **Post-opaque MRT normal-roughness pass, depth-NR front-to-back sort, and `IN_NORMAL_ROUGHNESS_PASS`** (2026-12-31).
   In Forward+ (`render_forward_clustered.*`, `scene_shader_forward_clustered.*`,
   `scene_forward_clustered*.glsl`, `effects/resolve.*`, `resolve.glsl`,
