@@ -1898,7 +1898,13 @@ void MaterialStorage::_global_shader_parameter_moves_shadows(const StringName &p
 	// the count when they are due.
 	const auto reads_it = [&](const RID &p_material) {
 		const Material *material = material_owner.get_or_null(p_material);
-		return material && material->shader && material->shader->data && material->shader->data->uses_vertex_shader() && material->shader->data->uses_global_parameter(p_name);
+		if (!material || !material->shader) {
+			return false;
+		}
+		Shader *shader = material->shader;
+		MutexLock lock(*shader->mutex);
+		const ShaderData *shader_data = shader->data;
+		return shader_data && shader_data->uses_vertex_shader() && shader_data->uses_global_parameter(p_name);
 	};
 	if (p_variable.buffer_index >= 0) {
 		for (const RID &E : global_shader_uniforms.materials_using_buffer) {
@@ -2628,12 +2634,25 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 		material->params[p_param] = p_value;
 	}
 
-	if (material->shader && material->shader->data) { //shader is valid
-		if (material->shader->data->uses_vertex_shader()) {
+	bool shader_valid = false;
+	bool uses_vertex_shader = false;
+	bool is_texture = false;
+	if (material->shader) {
+		Shader *shader = material->shader;
+		MutexLock lock(*shader->mutex);
+		const ShaderData *shader_data = shader->data;
+		if (shader_data) {
+			shader_valid = true;
+			uses_vertex_shader = shader_data->uses_vertex_shader();
+			is_texture = shader_data->is_parameter_texture(p_param);
+		}
+	}
+
+	if (shader_valid) {
+		if (uses_vertex_shader) {
 			// A vertex-stage uniform can move shadow casters without changing instance transforms/AABBs.
 			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_PARAM);
 		}
-		bool is_texture = material->shader->data->is_parameter_texture(p_param);
 		_material_queue_update(material, !is_texture, is_texture);
 	} else {
 		_material_queue_update(material, true, true);

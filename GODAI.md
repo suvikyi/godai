@@ -20,6 +20,16 @@ Nothing right now.
 
 ## Done
 
+- **Lock shader data when reading global-parameter shadow hooks** (2027-01-02).
+  `MaterialStorage::_global_shader_parameter_moves_shadows()` and
+  `material_set_param()` read `shader->data`, `uses_vertex_shader()` and
+  `uses_global_parameter()` on the render thread without `shader->mutex`, while
+  `shader_set_code()` may replace `shader->data` on the main thread under that
+  lock. Both now take `shader->mutex` for those reads (copying results before
+  callbacks/update-queue work) so separate rendering cannot race a hot shader
+  reload. No lock-order reversal: callbacks and material update-list work stay
+  outside the shader lock.
+
 - **Upstream 4.9 separate render-thread fixes imported** (2027-01-02).
   Pulled from Godot master into `godai-4.8`: #125355 (queue
   `RenderingServer::tick()` and `pre_draw()` to the render thread), #126599
